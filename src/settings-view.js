@@ -78,8 +78,10 @@ function renderPlanningSettings({ document, state, contexts, onSave, reminderCli
   const nativeCalendar = disclosure('Canvas calendar completion', 'native-calendar-settings settings-section', draft.nativeCalendarCompletion ? 'On' : 'Off');
   const nativeCompletion = input("Show extension completion on Canvas calendar", "", "checkbox");
   nativeCompletion.checked = draft.nativeCalendarCompletion === true;
-  nativeCompletion.addEventListener("change", () => { draft.nativeCalendarCompletion = nativeCompletion.checked; });
-  nativeCompletion.addEventListener('change',()=>setText(nativeCalendar.querySelector('.disclosure-value'),nativeCompletion.checked?'On':'Off'));
+  nativeCompletion.addEventListener("change", () => {
+    draft.nativeCalendarCompletion = nativeCompletion.checked;
+    setText(nativeCalendar.querySelector('.disclosure-value'), nativeCompletion.checked ? 'On' : 'Off');
+  });
   nativeCalendar.append(field("Show extension completion on Canvas calendar", nativeCompletion), help("Show a dashed strike-through and ✓ P badge for tasks completed in this extension, even when Planning is closed. Canvas completion keeps its original mark."));
   panel.append(nativeCalendar);
   draft.calendarLoading=normalizeCalendarLoading(draft.calendarLoading);
@@ -248,11 +250,14 @@ function renderPlanningSettings({ document, state, contexts, onSave, reminderCli
     save.disabled = true;
     reminders.setBusy(true);
     const submittedDraft=JSON.stringify(draft);
+    const submittedReminders=JSON.stringify(draft.reminders);
+    const submittedLeadCount=draft.reminders.leadMinutes.length;
     try {
       await onSave(result.value);
       const unchanged=JSON.stringify(draft)===submittedDraft;
-      const merged=draft.reminders.leadMinutes.length!==result.value.reminders.leadMinutes.length;
-      draft.reminders=structuredClone(result.value.reminders);reminders.setValue(draft.reminders);
+      const remindersUnchanged=JSON.stringify(draft.reminders)===submittedReminders;
+      const merged=submittedLeadCount!==result.value.reminders.leadMinutes.length;
+      if(remindersUnchanged){draft.reminders=structuredClone(result.value.reminders);reminders.setValue(draft.reminders);}
       savedDraft=unchanged?JSON.stringify(draft):submittedDraft;updateDraftStatus();
       if(unchanged){recoverLoading=false;updateRange();}
       notice.className = "success";

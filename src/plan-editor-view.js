@@ -27,9 +27,12 @@ export function renderPlanEditor({document,plan,itemKey,day,segmentId,startTime,
  if(addedOnDrop)panel.append(el('p','hint','Work block added to your draft. Adjust it here or remove the block.'));
  const check=()=>{const result=suggestSegment(base,itemKey,{day:date.value,minutes:Number(minutes.value),startTime:start.value||undefined},facts);setText(suggestion,result.segment?`Suggested ${new Intl.DateTimeFormat(intlLocale(document,'en-GB'),{timeZone:plan.timeZone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(result.segment.startAt))} · ${Number(minutes.value)} min`:'Choose a date and duration; the work must fit before the deadline.');return result;};
  for(const n of [date,minutes,start])n.addEventListener('change',()=>{setText(message,'');conflict.replaceChildren();check();});
- panel.append(field('Date',date),field('Minutes for this block',minutes),field('Start time (optional)',start),suggestion,message,conflict);
+ const fields=el('div','arrange-editor-fields');fields.append(field('Date',date),field('Minutes for this block',minutes),field('Start time (optional)',start));
+ panel.append(fields,suggestion,message,conflict);
  const apply=segment=>{onApply({type:existing?'updateSegment':'addSegment',...(existing?{id:existing.id,patch:{...segment,id:existing.id,locked:existing.locked,order:existing.order}}:{segment})});onClose();};
  const save=button(existing?'Update work block':'Add work block',()=>{const result=check();conflict.replaceChildren();if(result.segment){apply(result.segment);return;}setText(message,result.issues.map(i=>i.message));
   if(!result.issues.some(i=>i.code==='SINGLE_SESSION')&&start.value&&Number.isInteger(Number(minutes.value))&&Number(minutes.value)>0&&used+Number(minutes.value)<=task.estimateMinutes){const instant=zonedDateTime(date.value,start.value,plan.timeZone);if(instant&&date.value>=plan.range.startDate&&date.value<=plan.range.endDate)conflict.append(button('Keep as conflicting draft',()=>apply({id:existing?.id||`manual-${Date.now()}`,itemKey,startAt:instant,endAt:new Date(Date.parse(instant)+Number(minutes.value)*60000).toISOString(),locked:existing?.locked||false,order:existing?.order??plan.segments.length}),'text-button','Keep as conflicting draft — requires fixing'));}
- });save.disabled=Boolean(task.completed||completionStatus?.saving);panel.append(save,button('Cancel arranging task',onClose,'text-button','Cancel'));if(!task.completed)check();if(initialIssues?.length)setText(message,initialIssues.map(issue=>issue.message));return panel;
+ },'control primary');save.disabled=Boolean(task.completed||completionStatus?.saving);
+ const actions=el('div','arrange-editor-actions');actions.append(save,button('Cancel arranging task',onClose,'text-button','Cancel'));
+ panel.append(actions);if(!task.completed)check();if(initialIssues?.length)setText(message,initialIssues.map(issue=>issue.message));return panel;
 }

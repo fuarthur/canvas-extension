@@ -6,18 +6,19 @@ import {validDay,dayCount,validInstant} from './dates.js';
 export {validInstant} from './dates.js';
 import {validTarget,defaultTaskPreferences,validateTaskPreferences} from './tasks.js';
 import {defaultReminderSettings,validateReminderSettings} from './reminder-settings.js';
-const taskQueues=new WeakMap();
+import {newId} from './ui.js';
+const serialQueues=new WeakMap();
 // Live content pages share Canvas's origin, so Web Locks serialize their
 // read/compare/write transactions. The fallback keeps store instances ordered
 // in runtimes without Web Locks (including the test storage adapter).
-function taskTransaction(storageArea,name,operation){
-  if(globalThis.navigator?.locks)return globalThis.navigator.locks.request(name,operation);
-  let queues=taskQueues.get(storageArea);if(!queues){queues=new Map();taskQueues.set(storageArea,queues);}
+export function serialized(scope,name,operation,locks=globalThis.navigator?.locks){
+  if(locks)return locks.request(name,async()=>operation());
+  let queues=serialQueues.get(scope);if(!queues){queues=new Map();serialQueues.set(scope,queues);}
   const next=(queues.get(name)||Promise.resolve()).then(operation);
   const tail=next.catch(()=>{});queues.set(name,tail);
   tail.then(()=>{if(queues.get(name)===tail)queues.delete(name);});return next;
 }
-const writeVersion=()=>globalThis.crypto?.randomUUID?.()||`${Date.now()}:${Math.random()}`;
+const writeVersion=()=>newId('ver');
 // Only the loading screen uses this hint. Verified Canvas identity still owns all account data.
 export async function loadInitialTheme(storageArea,hostname){
   return (await loadInitialAppearance(storageArea,hostname)).theme;
@@ -27,23 +28,56 @@ export function createPlannerStore(storageArea, hostname, userId) {
   const startKey = itemKey => `${prefix}start:${itemKey}`;
   const completedKey = itemKey => `${prefix}completed:${itemKey}`;
   const versionKey=key=>`${prefix}task-version:${key.slice(prefix.length)}`;
-  const transaction=operation=>taskTransaction(storageArea,`${prefix}task-mutations`,operation);
+  const transaction=operation=>serialized(storageArea,`${prefix}task-mutations`,operation);
   const writeField=(key,value)=>transaction(()=>storageArea.set({[key]:value,[versionKey(key)]:writeVersion()}));
+  function parseUserState(entries){
+    const state = { starts: {}, completed: {} };
+    const selection = entries[`${prefix}calendars`];
+    if (Array.isArray(selection)) state.selectedCalendars = selection.filter(code => typeof code === 'string' && /^(user|course|group|account)_\d+$/.test(code));
+    for (const [key, value] of Object.entries(entries)) {
+      if (key.startsWith(`${prefix}start:`) && typeof value === 'string') state.starts[key.slice(`${prefix}start:`.length)] = value;
+      else if (key.startsWith(`${prefix}completed:`) && value === true) state.completed[key.slice(`${prefix}completed:`.length)] = true;
+    }
+    return state;
+  }
+  function parsePlanningState(entries){
+    const state = {settings:defaultSettings(),estimates:{},targets:{},taskPreferences:defaultTaskPreferences(),singleSessions:{},allowSplitting:{},plans:{},warnings:[]};
+    if(entries[`${prefix}settings:v1`] != null) {
+      let saved=entries[`${prefix}settings:v1`];
+      if(saved?.reminders!=null&&!validateReminderSettings(saved.reminders).value){
+        saved={...saved,reminders:defaultReminderSettings()};state.warnings.push('Saved reminder settings are invalid; reminders are off.');
+      }
+      const checked=validateSettings(saved);
+      if(checked.value)state.settings=checked.value;else state.warnings.push('Saved planning settings are invalid; using defaults.');
+    }
+    state.settings.language=validLanguage(entries[`${prefix}language`])?entries[`${prefix}language`]:'en';
+    const theme=entries[`${prefix}theme:v1`];
+    state.theme=theme==null?defaultTheme():normalizeTheme(theme);
+    if(theme!=null&&!validTheme(theme))state.warnings.push('Saved appearance settings are invalid; using defaults.');
+    const themeScope=entries[`${prefix}theme-scope:v1`];
+    state.themeScope=normalizeThemeScope(themeScope);
+    if(themeScope!=null&&!validThemeScope(themeScope))state.warnings.push('Saved theme scope is invalid; using Planning tab only.');
+    state.taskPreferences=validateTaskPreferences(entries[`${prefix}task-preferences`]);
+    for(const [key,value] of Object.entries(entries)){
+      if(!key.startsWith(prefix))continue;
+      const suffix=key.slice(prefix.length);
+      if(suffix.startsWith('estimate:')&&validMinutes(value))state.estimates[suffix.slice(9)]=value;
+      if(suffix.startsWith('target:')&&validTarget(value))state.targets[suffix.slice(7)]=value;
+      if(suffix.startsWith('single-session:')&&value===true)state.singleSessions[suffix.slice(15)]=true;
+      if(suffix.startsWith('allow-splitting:')&&value===true)state.allowSplitting[suffix.slice(16)]=true;
+      if(suffix.startsWith('plan:')){
+        if(isPlanRecord(value)&&value.id===suffix.slice(5))state.plans[value.id]=value;
+        else state.warnings.push(`Saved plan ${suffix.slice(5)} cannot be read; its record was preserved.`);
+      }
+    }
+    return state;
+  }
 
   return {
-    async load() {
+    async load() { return parseUserState(await storageArea.get(null)); },
+    async loadAll() {
       const entries = await storageArea.get(null);
-      const state = { starts: {}, completed: {} };
-      const selection = entries[`${prefix}calendars`];
-      if (Array.isArray(selection)) state.selectedCalendars = selection.filter(code => typeof code === 'string' && /^(user|course|group|account)_\d+$/.test(code));
-      for (const [key, value] of Object.entries(entries)) {
-        if (key.startsWith(`${prefix}start:`) && typeof value === 'string') {
-          state.starts[key.slice(`${prefix}start:`.length)] = value;
-        } else if (key.startsWith(`${prefix}completed:`) && value === true) {
-          state.completed[key.slice(`${prefix}completed:`.length)] = true;
-        }
-      }
-      return state;
+      return { userState: parseUserState(entries), planningState: parsePlanningState(entries) };
     },
     async setStart(itemKey, day) {
       if (day == null) await storageArea.remove(startKey(itemKey));
@@ -52,39 +86,7 @@ export function createPlannerStore(storageArea, hostname, userId) {
     async setCompleted(itemKey, completed) {
       await writeField(completedKey(itemKey),Boolean(completed));
     },
-    async loadPlanningState() {
-      const entries = await storageArea.get(null);
-      const state = {settings:defaultSettings(),estimates:{},targets:{},taskPreferences:defaultTaskPreferences(),singleSessions:{},allowSplitting:{},plans:{},warnings:[]};
-      if(entries[`${prefix}settings:v1`] != null) {
-        let saved=entries[`${prefix}settings:v1`];
-        if(saved?.reminders!=null&&!validateReminderSettings(saved.reminders).value){
-          saved={...saved,reminders:defaultReminderSettings()};state.warnings.push('Saved reminder settings are invalid; reminders are off.');
-        }
-        const checked=validateSettings(saved);
-        if(checked.value)state.settings=checked.value;else state.warnings.push('Saved planning settings are invalid; using defaults.');
-      }
-      state.settings.language=validLanguage(entries[`${prefix}language`])?entries[`${prefix}language`]:'en';
-      const theme=entries[`${prefix}theme:v1`];
-      state.theme=theme==null?defaultTheme():normalizeTheme(theme);
-      if(theme!=null&&!validTheme(theme))state.warnings.push('Saved appearance settings are invalid; using defaults.');
-      const themeScope=entries[`${prefix}theme-scope:v1`];
-      state.themeScope=normalizeThemeScope(themeScope);
-      if(themeScope!=null&&!validThemeScope(themeScope))state.warnings.push('Saved theme scope is invalid; using Planning tab only.');
-      state.taskPreferences=validateTaskPreferences(entries[`${prefix}task-preferences`]);
-      for(const [key,value] of Object.entries(entries)){
-        if(!key.startsWith(prefix))continue;
-        const suffix=key.slice(prefix.length);
-        if(suffix.startsWith('estimate:')&&validMinutes(value))state.estimates[suffix.slice(9)]=value;
-        if(suffix.startsWith('target:')&&validTarget(value))state.targets[suffix.slice(7)]=value;
-        if(suffix.startsWith('single-session:')&&value===true)state.singleSessions[suffix.slice(15)]=true;
-        if(suffix.startsWith('allow-splitting:')&&value===true)state.allowSplitting[suffix.slice(16)]=true;
-        if(suffix.startsWith('plan:')){
-          if(isPlanRecord(value)&&value.id===suffix.slice(5))state.plans[value.id]=value;
-          else state.warnings.push(`Saved plan ${suffix.slice(5)} cannot be read; its record was preserved.`);
-        }
-      }
-      return state;
-    },
+    async loadPlanningState() { return parsePlanningState(await storageArea.get(null)); },
     async setLanguage(language){if(!validLanguage(language))throw new Error('Unsupported language.');await storageArea.set({[`${prefix}language`]:language});},
     async rememberAppearance(){await storageArea.set({[appearanceAccountKey(hostname)]:String(userId)});},
     async setTheme(value){if(!validTheme(value))throw new Error('Choose a valid theme and six-digit hex colors.');await storageArea.set({[`${prefix}theme:v1`]:normalizeTheme(value),[appearanceAccountKey(hostname)]:String(userId)});},

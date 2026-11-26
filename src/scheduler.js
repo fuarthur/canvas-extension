@@ -55,7 +55,7 @@ export async function generateSchedule(input,{signal,onProgress=()=>{},yieldCont
  const singles=eligible.filter(t=>!locked.some(s=>s.itemKey===t.key)||canSplitTask(t,plan));
  const usedIds=new Set(retained.map(s=>s.id));
  const make=(key,start,minutes)=>{let id;do{id=`auto-${++counter}`;}while(usedIds.has(id));usedIds.add(id);return {id,itemKey:key,startAt:new Date(start).toISOString(),endAt:new Date(start+minutes*60000).toISOString(),locked:false,order:counter};};
- function candidates(task,days){const need=needs.get(task.key),bound=bounds.get(task.key);const result=[];for(const day of days){if(day.budgetMinutes<need)continue;for(const interval of day.intervals){const begin=Math.max(Date.parse(interval.startAt),bound.start);const end=Math.min(Date.parse(interval.endAt),bound.end);if(end-begin>=need*60000){result.push({day:day.day,start:begin});if(end-need*60000!==begin)result.push({day:day.day,start:end-need*60000});}}}return result.sort((a,b)=>(capacities.get(a.day)-days.find(d=>d.day===a.day).budgetMinutes)-(capacities.get(b.day)-days.find(d=>d.day===b.day).budgetMinutes)||a.start-b.start);}
+ function candidates(task,days){const need=needs.get(task.key),bound=bounds.get(task.key);const result=[];for(const day of days){if(day.budgetMinutes<need)continue;const used=capacities.get(day.day)-day.budgetMinutes;for(const interval of day.intervals){const begin=Math.max(Date.parse(interval.startAt),bound.start);const end=Math.min(Date.parse(interval.endAt),bound.end);if(end-begin>=need*60000){result.push({day:day.day,start:begin,used});if(end-need*60000!==begin)result.push({day:day.day,start:end-need*60000,used});}}}return result.sort((a,b)=>a.used-b.used||a.start-b.start);}
  function occupy(days,segment){const next=cloneDays(days);const day=next.find(d=>d.day===dayOf(segment.startAt));day.budgetMinutes-=duration(segment);const blocked=bufferedInterval(segment,bufferMinutes),firstDay=dayOf(blocked.start),lastDay=dayOf(blocked.end-1);for(const d of next)if(d.day>=firstDay&&d.day<=lastDay)d.intervals=d.intervals.flatMap(i=>subtractIntervals({start:Date.parse(i.startAt),end:Date.parse(i.endAt)},[blocked]).map(p=>({startAt:new Date(p.start).toISOString(),endAt:new Date(p.end).toISOString()})));return next;}
  async function pack(days,placed,splits){
   // Buffer overhead depends on the number of blocks, so it cannot be represented
@@ -102,7 +102,8 @@ export async function generateSchedule(input,{signal,onProgress=()=>{},yieldCont
   const segments=[...retained,...placed];for(const slice of slices){let cursor=slice.start;for(const {key,edge}of slice.assignments){const minutes=edge.original-edge.capacity;if(minutes>0){segments.push(make(key,cursor,minutes));cursor+=minutes*60000;}}}return mergeSegments(segments);
  }
 
- singles.sort((a,b)=>bounds.get(a.key).end-bounds.get(b.key).end||candidates(a,base.days).length-candidates(b,base.days).length||a.key.localeCompare(b.key));
+ const initialCandidates=new Map(singles.map(t=>[t.key,candidates(t,base.days).length]));
+ singles.sort((a,b)=>bounds.get(a.key).end-bounds.get(b.key).end||initialCandidates.get(a.key)-initialCandidates.get(b.key)||a.key.localeCompare(b.key));
  const assignedScore=segments=>segments.filter(s=>!resolved.tasks[s.itemKey]?.completed).reduce((n,s)=>n+duration(s),0);let bestScore=assignedScore(best);
  const balancedFeasible=segments=>{const v=checkSchedule(segments);return v.issues.every(i=>i.code==='OVERDUE')&&Object.keys(v.unassigned).every(key=>bounds.get(key).end<Date.parse(now));};
  async function search(index,days,placed,deferred,allowFallback){totalStates++;if(++states>2000){searchLimitReached=true;return false;}if(!await checkpoint(states%20===0))return false;
@@ -114,7 +115,7 @@ export async function generateSchedule(input,{signal,onProgress=()=>{},yieldCont
  // Try an entirely continuous schedule first. Only fall back to authorized
  // splitting when no continuous solution was found within the search budget.
  let continuous=false;
- if(singles.every(t=>candidates(t,base.days).length))continuous=await search(0,cloneDays(base.days),[],[],false);
+ if(singles.every(t=>initialCandidates.get(t.key)>0))continuous=await search(0,cloneDays(base.days),[],[],false);
  if(!continuous&&!stop){states=0;await search(0,cloneDays(base.days),[],[],true);}if(stop)return finish();
  const fixedPoints=planSeries({...plan,segments:[]},{items,completed,mode:'remaining'});const segmentDays=new Map();const baseDays=new Map(base.days.map(day=>[day.day,day]));
  function measure(segments){
@@ -128,13 +129,22 @@ export async function generateSchedule(input,{signal,onProgress=()=>{},yieldCont
  let scans=0;
  if(balancedFeasible(best)){balance:for(let iteration=0;iteration<2000;iteration++){
    if(!await checkpoint(true))break;let accepted=false;const points=after.points;const sources=[...points].sort((a,b)=>b.minutes-a.minutes||a.day.localeCompare(b.day));const targets=[...points].filter(p=>capacities.get(p.day)>0).sort((a,b)=>a.minutes-b.minutes||a.day.localeCompare(b.day));
-   const movableByDay=new Map(),freeByDay=new Map();for(const segment of best){if(segment.locked||resolved.tasks[segment.itemKey]?.completed)continue;const day=dayOf(segment.startAt);if(!movableByDay.has(day))movableByDay.set(day,[]);movableByDay.get(day).push(segment);}
-   const freeOn=key=>{if(!freeByDay.has(key)){const day=baseDays.get(key),occupied=movableByDay.get(key)||[];freeByDay.set(key,{minutes:(day?.budgetMinutes||0)-occupied.reduce((sum,segment)=>sum+duration(segment),0),intervals:day?.intervals.flatMap(interval=>subtractIntervals({start:Date.parse(interval.startAt),end:Date.parse(interval.endAt)},best.filter(s=>!s.locked&&!resolved.tasks[s.itemKey]?.completed).map(segment=>bufferedInterval(segment,bufferMinutes))))||[]});}return freeByDay.get(key);};
-   outer:for(const source of sources)for(const target of targets){if(source.day===target.day||source.minutes<=target.minutes+1)continue;for(const segment of movableByDay.get(source.day)||[]){
+   const movable=[],movableByDay=new Map(),freeByDay=new Map();
+   for(const segment of best){if(segment.locked||resolved.tasks[segment.itemKey]?.completed)continue;const entry={segment,buffered:bufferedInterval(segment,bufferMinutes)};movable.push(entry);const day=dayOf(segment.startAt);if(!movableByDay.has(day))movableByDay.set(day,[]);movableByDay.get(day).push(entry);}
+   const allBuffered=movable.map(e=>e.buffered);
+   const freeOn=(key,exclude)=>{
+    const day=baseDays.get(key);if(!day)return {minutes:0,intervals:[]};
+    if(!freeByDay.has(key)){const occupied=movableByDay.get(key)||[];freeByDay.set(key,{minutes:day.budgetMinutes-occupied.reduce((sum,e)=>sum+duration(e.segment),0),intervals:day.intervals.flatMap(interval=>subtractIntervals({start:Date.parse(interval.startAt),end:Date.parse(interval.endAt)},allBuffered))});}
+    const cached=freeByDay.get(key);
+    if(!exclude||!day.intervals.some(i=>exclude.buffered.end>Date.parse(i.startAt)&&exclude.buffered.start<Date.parse(i.endAt)))return cached;
+    const without=movable.filter(e=>e!==exclude).map(e=>e.buffered);
+    return {minutes:cached.minutes,intervals:day.intervals.flatMap(interval=>subtractIntervals({start:Date.parse(interval.startAt),end:Date.parse(interval.endAt)},without))};
+   };
+   outer:for(const source of sources)for(const target of targets){if(source.day===target.day||source.minutes<=target.minutes+1)continue;for(const entry of movableByDay.get(source.day)||[]){
      if(++scans%25===0&&!await checkpoint(true))break balance;
-     const task=plan.tasks[segment.itemKey];if(task.type!=='assignment')continue;const window=boundDays.get(task.key);if(target.day<window.start||target.day>window.end)continue;const chunk=duration(segment);if(chunk<=0)continue;
+     const {segment}=entry,task=plan.tasks[segment.itemKey];if(task.type!=='assignment')continue;const window=boundDays.get(task.key);if(target.day<window.start||target.day>window.end)continue;const chunk=duration(segment);if(chunk<=0)continue;
+     const free=freeOn(target.day,entry);if(free.minutes<chunk)continue;const bound=bounds.get(task.key);
      const remaining=best.filter(s=>s.id!==segment.id);
-     const free=freeOn(target.day);if(free.minutes<chunk)continue;const bound=bounds.get(task.key);
      for(const interval of free.intervals){const begin=Math.max(interval.start,bound.start);if(begin+chunk*60000>Math.min(interval.end,bound.end))continue;const candidate=mergeSegments([...remaining,make(task.key,begin,chunk)]);const score=measure(candidate);if(improves(score,after)&&balancedFeasible(candidate)){best=candidate;after=score;accepted=true;onProgress({phase:'balancing',peakMinutes:score.peak});break outer;}}
    }}if(!accepted)break;
   }}

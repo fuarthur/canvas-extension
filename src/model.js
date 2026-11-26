@@ -11,8 +11,10 @@ function itemContexts(record, names) {
 }
 
 function makeEvent(record, names, state, timeZone) {
-  const validStartDay = validInstant(record.start_at) ? dateKey(record.start_at, timeZone) : null;
-  const validEndDay = validInstant(record.end_at) ? dateKey(record.end_at, timeZone) : null;
+  const validStart = validInstant(record.start_at);
+  const validEnd = validInstant(record.end_at);
+  const validStartDay = validStart ? dateKey(record.start_at, timeZone) : null;
+  const validEndDay = validEnd ? dateKey(record.end_at, timeZone) : null;
   // Keep unresolved event facts so validation cannot mistake unknown occupancy
   // for free time. Empty display days never place a bar on an invented date.
   const startDay = validStartDay || validEndDay || '';
@@ -33,7 +35,7 @@ function makeEvent(record, names, state, timeZone) {
     endDay: rawEndDay && rawEndDay >= startDay ? rawEndDay : startDay,
     startAt, endAt, fixedStartAt: startAt, fixedEndAt: endAt, unlockAt: null, dueAt: null, manualStartDay: null, url: record.html_url || null,
     completed: Boolean(state.completed?.[key]), needsStart: false,
-    invalidTime: !validInstant(record.start_at) || !validInstant(record.end_at), warnings
+    invalidTime: !validStart || !validEnd, warnings
   };
 }
 
@@ -45,7 +47,7 @@ function makeAssignment(record, names, state, timeZone, userId) {
   const id = String(record.id).replace(/^assignment_/, '');
   const key = `assignment:${id}`;
   const unlockAt = assignment?.unlock_at || null;
-  const unlockDay = dateKey(unlockAt, timeZone);
+  const unlockDay = validInstant(unlockAt) ? dateKey(unlockAt, timeZone) : null;
   const manual = state.starts?.[key];
   const warnings = [];
   const submission = assignment?.submission;

@@ -36,6 +36,6 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
 });
 chrome.storage.onChanged.addListener((changes,area)=>{
  if(area!=='local')return;
- reminders.invalidate(changes);void reminders.handleStorageChanges(changes,area);
+ void reminders.handleStorageChanges(changes,area);
 });
 void reminders.start();

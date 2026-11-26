@@ -12,8 +12,9 @@ export function workloadSeries(items,state,range){
  return [...points.values()];
 }
 export function workloadSummary(items,state,{now,timeZone,range}){
- items=items.filter(item=>!isHistoricalTask(item,state,{now,timeZone}));
- const today=dateKey(now,timeZone);const series=workloadSeries(items,state,range);
- const overdue=[...new Map(items.map(item=>[item.key,item])).values()].filter(item=>isOverdueTask(item,state,now));
- return {today:workloadSeries(items,state,{startDate:today,endDate:today})[0],overdue,series,totalTasks:series.reduce((sum,p)=>sum+p.tasks,0),totalMinutes:series.reduce((sum,p)=>sum+p.minutes,0),peakDay:series.some(p=>p.tasks)?[...series].sort((a,b)=>b.tasks-a.tasks)[0].day:null};
+ const unique=[...new Map(items.filter(item=>!isHistoricalTask(item,state,{now,timeZone})).map(item=>[item.key,item])).values()];
+ const today=dateKey(now,timeZone),series=workloadSeries(unique,state,range);
+ const todayPoint=series.find(p=>p.day===today)||workloadSeries(unique,state,{startDate:today,endDate:today})[0];
+ const overdue=unique.filter(item=>isOverdueTask(item,state,now));
+ return {today:todayPoint,overdue,series,totalTasks:series.reduce((sum,p)=>sum+p.tasks,0),totalMinutes:series.reduce((sum,p)=>sum+p.minutes,0),peakDay:series.some(p=>p.tasks)?[...series].sort((a,b)=>b.tasks-a.tasks)[0].day:null};
 }

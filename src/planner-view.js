@@ -2,7 +2,7 @@ import { setLanguage, getLanguage, setLabel, setText, translate, intlLocale } fr
 import { isHistoricalTask } from "./tasks.js";
 import { ui, newId, formatMinutes } from "./ui.js";
 import { dateKey, addDays, daysBetween } from "./dates.js";
-import { createPlan, copyPlan, updatePlan, snapshotTask, planSeries, intervalDays, resolvePlanTasks, taskUrgency, planFingerprint } from "./plans.js";
+import { createPlan, copyPlan, updatePlan, snapshotTask, planSeries, comparePlans, intervalDays, resolvePlanTasks, taskUrgency, planFingerprint } from "./plans.js";
 import { resolveEstimate } from "./estimates.js";
 import { nonSplitThreshold } from "./planning-settings.js";
 import { validatePlan, suggestSegment, fixedFacts } from "./plan-validation.js";
@@ -10,7 +10,24 @@ import { renderPlannerWeek, weekStart, HOUR_HEIGHT } from "./planner-week-view.j
 import { renderLineChart } from "./chart-view.js";
 import { renderScheduleEditor } from "./settings-view.js";
 import { renderPlanEditor } from "./plan-editor-view.js";
-import { renderPlanComparison } from "./plan-compare-view.js";
+function renderPlanComparison({ document, plans, facts }) {
+  const { el, select } = ui(document);
+  const panel = el("section", "plan-comparison"), chart = el("div"), summary = el("div", "summary-cards");
+  let metric = "minutes", mode = "remaining";
+  const draw = () => {
+    const result = comparePlans(plans, facts, { metric, mode });
+    chart.replaceChildren(renderLineChart({ document, series: result.series, metric }));
+    summary.replaceChildren();
+    for (const item of result.summaries) {
+      const card = el("div", "summary-card");
+      card.append(el("strong", "", item.name, true), el("span", "", `${formatMinutes(item.totalMinutes)} total · ${formatMinutes(item.peakMinutes)} peak`), el("span", "hint", `${formatMinutes(item.unassignedMinutes)} unassigned · ${item.deadlineConflicts} deadline conflicts · ${item.unknownTasks} unavailable tasks`));
+      summary.append(card);
+    }
+  };
+  panel.append(el("h3", "", "Compare plans"), select("Comparison metric", [["minutes", "Estimated hours"], ["tasks", "Tasks"]], metric, (v) => { metric = v; draw(); }), select("Comparison mode", [["remaining", "Current remaining"], ["saved", "Saved arrangements"]], mode, (v) => { mode = v; draw(); }), summary, chart);
+  draw();
+  return panel;
+}
 function createPlannerController(options) {
   const { document, planClient, onOpenItem, onComplete, onDirtyChange } = options;
   const { el, button, input, field, select, disclosure } = ui(document);
@@ -24,8 +41,7 @@ function createPlannerController(options) {
   let taskPage=0,scheduledPage=0,visibleWeek=null,weekScroll=9*HOUR_HEIGHT,weekScrollLeft=0,poolScroll=0,dropNotice='';
   const showDay=day=>{visibleWeek=weekStart(day);};
   let generating = false, preview = null, previewFingerprint = null, generation = 0, progress = "";
-  const compared = /* @__PURE__ */ new Set();
-  const openedDays = /* @__PURE__ */ new Set();
+  const compared = new Set();
   const completionStates = new Map();
   let chartMetric = "minutes", previewChartMode = "generated";
   let drawFacts, drawResolved, drawSeries, segmentsByDay, minutesByTask, lastEndByTask;
@@ -54,6 +70,7 @@ function createPlannerController(options) {
     } catch (error) {
       completionStates.set(key, { saving: false, error: error?.message || 'Could not save this change. Try again.' });
     }
+    if (destroyed) return;
     draw();
     const focused = document.activeElement?.shadowRoot?.activeElement || document.activeElement;
     if (restoreEditorFocus && editing?.itemKey === key && (!focused || focused === document.body || focused === root.getRootNode().host)) {
@@ -64,7 +81,7 @@ function createPlannerController(options) {
     try {
       draft = updatePlan(draft, operation);
       if(operation.type==='addSegment')showDay(dateKey(operation.segment.startAt,draft.timeZone));
-      if(operation.type==='updateSegment')showDay(dateKey(operation.patch.startAt||draft.segments.find(s=>s.id===operation.id).startAt,draft.timeZone));
+      if(operation.type==='updateSegment'){const at=operation.patch.startAt||draft.segments.find(s=>s.id===operation.id)?.startAt;if(at)showDay(dateKey(at,draft.timeZone));}
       if (operation.type === "configure") includeCurrentTasks();
       mark(true);
       notice = "";
@@ -157,7 +174,6 @@ function createPlannerController(options) {
     }
     editing = { itemKey, day: day < draft.range.startDate ? draft.range.startDate : day > draft.range.endDate ? draft.range.endDate : day, segmentId, startTime };
     showDay(editing.day);dropNotice='';
-    openedDays.add(editing.day);
     if (addImmediately) {
       const used = draft.segments.filter((s) => s.itemKey === itemKey).reduce((n, s) => n + (Date.parse(s.endAt) - Date.parse(s.startAt)) / 6e4, 0);
       const result = suggestSegment(draft, itemKey, { day: editing.day, startTime, minutes: Math.max(1, draft.tasks[itemKey].estimateMinutes - used) }, facts());
@@ -257,21 +273,14 @@ function createPlannerController(options) {
   }
   function renderPreview() {
     const panel = el("section", `generated-preview${preview.validation?.complete ? '' : ' is-partial'}`);
-    panel.append(el("h3", "", preview.validation?.complete ? "Generated plan preview" : "Partial plan preview"), el("p", "hint", `Peak ${formatMinutes(preview.metrics?.beforePeakMinutes || 0)} \u2192 ${formatMinutes(preview.metrics?.afterPeakMinutes || 0)}. Accepting changes the draft; Save keeps the archive.`));
-    if (preview.status === "timeout") panel.append(el("p", preview.validation?.complete ? "hint" : "notice", preview.validation?.complete ? "Balancing reached its time limit. This schedule passed all checks; you can use it or retry to improve the balance." : "Calculation reached its time limit. You can retry; this is not a fully verified success."));
-    for (const issue of preview.issues || []) {
-      const line = el("p", "hint");
-      if(draft.tasks[issue.itemKey]?.title)line.append(el("span", "", `${draft.tasks[issue.itemKey].title}: `, true));
-      line.append(el("span", "", issue.message));
-      if (issue.missingMinutes) line.append(el("span", "", ` (${issue.missingMinutes} min missing)`));
-      panel.append(line);
-    }
-    const chartChoice = select("Preview chart", [["current", "Current plan"], ["generated", "Generated plan"]], previewChartMode, (value) => {
-      previewChartMode = value;
-      draw();
-    });
-    panel.append(field("Preview chart", chartChoice), renderLineChart({ document, series: [{ id: previewChartMode, name: previewChartMode === "current" ? "Current plan" : "Generated remaining work", localizeName: true, colorRole: 2, color: "#258c83", points: previewChartMode === "current" ? drawSeries : planSeries({ ...draft, segments: preview.segments }, { ...drawFacts, mode: "remaining" }) }], metric: "minutes" }));
-    if (preview.validation?.issues.every((i) => i.code === "OVERDUE")) panel.append(button("Accept generated plan", () => {
+    const header = el("div", "preview-header");
+    const titleWrap = el("div", "preview-title-wrap");
+    titleWrap.append(
+      el("h3", "", preview.validation?.complete ? "Generated plan preview" : "Partial plan preview"),
+      el("p", "hint", `Peak ${formatMinutes(preview.metrics?.beforePeakMinutes || 0)} \u2192 ${formatMinutes(preview.metrics?.afterPeakMinutes || 0)}. Accepting changes the draft; Save keeps the archive.`)
+    );
+    const actions = el("div", "preview-actions");
+    if (preview.validation?.issues.every((i) => i.code === "OVERDUE")) actions.append(button("Accept generated plan", () => {
       if (planFingerprint(draft, facts()) !== previewFingerprint) {
         preview = null;
         notice = "This plan changed. Generate again.";
@@ -290,11 +299,34 @@ function createPlannerController(options) {
       preview = null;
       notice = "Generated work accepted into the draft. Save to keep it.";
       draw();
-    },'control primary'));
-    panel.append(button("Discard generated preview", () => {
+    }, "control primary"));
+    actions.append(button("Discard generated preview", () => {
       preview = null;
       draw();
     }, "text-button", "Discard preview"));
+    header.append(titleWrap, actions);
+    panel.append(header);
+    const issueNodes = [];
+    if (preview.status === "timeout") issueNodes.push(el("p", preview.validation?.complete ? "hint" : "notice", preview.validation?.complete ? "Balancing reached its time limit. This schedule passed all checks; you can use it or retry to improve the balance." : "Calculation reached its time limit. You can retry; this is not a fully verified success."));
+    for (const issue of preview.issues || []) {
+      const line = el("p", "hint");
+      if (draft.tasks[issue.itemKey]?.title) line.append(el("strong", "", `${draft.tasks[issue.itemKey].title}: `, true));
+      line.append(el("span", "", issue.message));
+      if (issue.missingMinutes) line.append(el("span", "", ` (${issue.missingMinutes} min missing)`));
+      issueNodes.push(line);
+    }
+    if (issueNodes.length) {
+      const issueBox = el("div", "preview-issues");
+      issueBox.append(...issueNodes);
+      panel.append(issueBox);
+    }
+    const chartBar = el("div", "preview-chart-bar");
+    const chartChoice = select("Preview chart", [["current", "Current plan"], ["generated", "Generated plan"]], previewChartMode, (value) => {
+      previewChartMode = value;
+      draw();
+    });
+    chartBar.append(field("Preview chart", chartChoice));
+    panel.append(chartBar, renderLineChart({ document, series: [{ id: previewChartMode, name: previewChartMode === "current" ? "Current plan" : "Generated remaining work", localizeName: true, colorRole: 2, color: "#1b7a6b", points: previewChartMode === "current" ? drawSeries : planSeries({ ...draft, segments: preview.segments }, { ...drawFacts, mode: "remaining" }) }], metric: "minutes" }));
     return panel;
   }
   function draw() {
@@ -331,14 +363,15 @@ function createPlannerController(options) {
     root.append(toolbar);
     if (draft) {
       const moreActions = el("details", "plan-more-actions");
-      moreActions.append(el("summary", "", "More actions"));
+      const moreMenu = el("div", "plan-more-menu");
+      moreActions.append(el("summary", "", "More actions"), moreMenu);
       toolbar.append(button("Save plan", save, dirty&&!preview?"control primary":"control", saving ? "Saving\u2026" : "Save"), moreActions);
-      moreActions.append(button("Copy plan", () => {
+      moreMenu.append(button("Copy plan", () => {
         draft = copyPlan(draft, { id: newId("plan"), name: `${draft.name.slice(0, 110)}${getLanguage(document) === "zh-CN" ? " \u526F\u672C" : " copy"}`, now: now() });
         mark(true);
         editing = null;
         draw();
-      }), button("Delete plan", () => {
+      }, "text-button"), button("Delete plan", () => {
         prompt = { kind: "delete", id: draft.id, revision: draft.revision, name: draft.name };
         draw();
       }, "text-button", "Delete"));
@@ -353,7 +386,7 @@ function createPlannerController(options) {
       const saveStatus = el("span", "draft-notice", dirty ? "Unsaved changes" : "");
       saveStatus.setAttribute("role", "status");
       name.addEventListener("input", () => {
-        draft = updatePlan(draft, { type: "rename", name: name.value });
+        draft.name = name.value;
         mark(true);
         saveStatus.className = "draft-notice";
         setText(saveStatus, "Unsaved changes");
@@ -361,30 +394,32 @@ function createPlannerController(options) {
       const configuration = el("details", "plan-configuration");
       const configurationSummary = el("summary", "", "Plan settings");
       configurationSummary.dataset.controlId = "Expand plan settings";
-      configuration.append(configurationSummary, field("Plan name", name));
-      const planMeta = el("div", "plan-meta");
-      planMeta.append(el("span", "plan-range", `${draft.range.startDate} – ${draft.range.endDate}`, true), el('span','hint',draft.timeZone,true), saveStatus);
-      root.append(planMeta);
       const range = { ...draft.range };
       const schedule = structuredClone(draft.schedule);
       let thresholdMinutes=nonSplitThreshold(draft);
       const applyConfig = () => change({ type: "configure", range, schedule,nonSplitThresholdMinutes:thresholdMinutes });
       const threshold=input("Do not split tasks at or below (minutes)",thresholdMinutes,"number",v=>{thresholdMinutes=v;applyConfig();});
       threshold.min="1";threshold.max="1440";threshold.step="1";
-      configuration.append(field("Start date", input("Plan start", range.startDate, "date", (v) => {
-        range.startDate = v;
-        applyConfig();
-      })), field("End date", input("Plan end", range.endDate, "date", (v) => {
-        range.endDate = v;
-        applyConfig();
-      })),field("Do not split tasks at or below (minutes)",threshold),el("p","hint","Splitting requires task permission and an estimate above this threshold. Balancing moves whole blocks without cutting them into smaller pieces."), renderScheduleEditor({ document, schedule, onChange: applyConfig }));
-      root.append(configuration);
+      const configGrid = el("div", "plan-config-grid");
+      configGrid.append(
+        field("Plan name", name),
+        field("Start date", input("Plan start", range.startDate, "date", (v) => {
+          range.startDate = v;
+          applyConfig();
+        })),
+        field("End date", input("Plan end", range.endDate, "date", (v) => {
+          range.endDate = v;
+          applyConfig();
+        })),
+        field("Do not split tasks at or below (minutes)", threshold)
+      );
+      configuration.append(configurationSummary, configGrid, el("p", "hint", "Splitting requires task permission and an estimate above this threshold. Balancing moves whole blocks without cutting them into smaller pieces."), renderScheduleEditor({ document, schedule, onChange: applyConfig }));
       drawFacts = facts();
       drawResolved = resolvePlanTasks(draft, drawFacts);
       drawSeries = planSeries(draft, { ...drawFacts, mode: "remaining" });
-      segmentsByDay = /* @__PURE__ */ new Map();
-      minutesByTask = /* @__PURE__ */ new Map();
-      lastEndByTask = /* @__PURE__ */ new Map();
+      segmentsByDay = new Map();
+      minutesByTask = new Map();
+      lastEndByTask = new Map();
       for (const segment of draft.segments) {
         for(const {day} of intervalDays(segment.startAt,segment.endAt,draft.timeZone)){
           if (!segmentsByDay.has(day)) segmentsByDay.set(day, []);
@@ -394,12 +429,10 @@ function createPlannerController(options) {
         if (!lastEndByTask.has(segment.itemKey) || segment.endAt > lastEndByTask.get(segment.itemKey)) lastEndByTask.set(segment.itemKey, segment.endAt);
       }
       const resolved = drawResolved;
-      if (resolved.changes.length) root.append(el("p", "notice", `${resolved.changes.length} tasks changed since this plan was saved.`), button("Update plan task data", () => {
-        const tasks = { ...draft.tasks };
-        for (const item of data.items) if (tasks[item.key]) tasks[item.key] = snapshotTask(item, { ...data.state, completed: data.completed });
-        change({ type: "updateTasks", tasks });
-      }));
       const validation = validatePlan(draft, drawFacts);
+      const subbar = el("div", "plan-subbar");
+      const planMeta = el("div", "plan-meta");
+      planMeta.append(el("span", "plan-range", `${draft.range.startDate} – ${draft.range.endDate}`, true), el('span','hint',draft.timeZone,true), saveStatus);
       const status = el("div", "plan-status");
       status.append(el("strong", validation.complete ? "success" : "", validation.complete ? "All tasks arranged \xB7 deadline checks passed" : validation.valid ? "Draft \xB7 some work is not arranged" : "Draft \xB7 constraints need attention"));
       const remaining = Object.values(validation.unassigned).reduce((n, v) => n + v, 0);
@@ -414,7 +447,17 @@ function createPlannerController(options) {
         }
         status.append(details);
       }
-      root.append(status);
+      subbar.append(planMeta, status);
+      root.append(subbar, configuration);
+      if (resolved.changes.length) {
+        const stale = el("div", "plan-stale-banner");
+        stale.append(el("p", "notice", `${resolved.changes.length} tasks changed since this plan was saved.`), button("Update plan task data", () => {
+          const tasks = { ...draft.tasks };
+          for (const item of data.items) if (tasks[item.key]) tasks[item.key] = snapshotTask(item, { ...data.state, completed: data.completed });
+          change({ type: "updateTasks", tasks });
+        }));
+        root.append(stale);
+      }
       const analytics = el("details", "plan-analytics");
       const totalMinutes = drawSeries.reduce((sum, point) => sum + point.minutes, 0), peakMinutes = Math.max(0, ...drawSeries.map((point) => point.minutes));
       const analyticsSummary = el("summary");
@@ -427,9 +470,6 @@ function createPlannerController(options) {
       }));
       analytics.append(chartTools, renderLineChart({ document, series: [{ id: draft.id, name: "Planned remaining work", localizeName: true, colorRole: 2, color: "#258c83", points: drawSeries }], metric: chartMetric, onSelectDay: (day) => {
         showDay(day);
-        openedDays.add(day);
-        const currentDay = root.querySelector(`[data-plan-day="${day}"]`);
-        if (currentDay) currentDay.open = true;
         draw();
         root.querySelector(`[data-plan-day="${day}"]`)?.scrollIntoView?.({ block: "nearest" });
       } }));
@@ -449,13 +489,19 @@ function createPlannerController(options) {
     }
     if (notice) {const message=el("p", `planner-notice ${conflict ? "notice" : "hint"}`, notice);message.setAttribute('role','status');root.append(message);}
     if (conflict) root.append(button("Reload saved plan", async () => {
-      if (options.onReloadPlans) {
-        const fresh = await options.onReloadPlans();
-        archives = { ...fresh.plans };
-        data.state = fresh;
+      try {
+        if (options.onReloadPlans) {
+          const fresh = await options.onReloadPlans();
+          if (destroyed) return;
+          archives = { ...fresh.plans };
+          data.state = fresh;
+        }
+        discard();
+        conflict = false;
+      } catch (error) {
+        if (destroyed) return;
+        notice = error?.message || "Could not load saved plans.";
       }
-      discard();
-      conflict = false;
       draw();
     }), button("Save plan as copy", async () => {
       draft = copyPlan(draft, { id: newId("plan"), name: `${draft.name.slice(0, 110)}${getLanguage(document) === "zh-CN" ? " \u526F\u672C" : " copy"}`, now: now() });
@@ -528,8 +574,7 @@ function createPlannerController(options) {
     }
     for (const detail of root.querySelectorAll("details")) {
       const label = disclosureKey(detail);
-      if (editing && detail.dataset.planDay === editing.day) detail.open = true;
-      else if (disclosures.has(label)) detail.open = disclosures.get(label);
+      if (disclosures.has(label)) detail.open = disclosures.get(label);
     }
     if (focusId) {
       const target = [...root.querySelectorAll("[data-control-id]")].find((n) => n.dataset.controlId === focusId);
@@ -552,7 +597,7 @@ function createPlannerController(options) {
       taskPage=0;scheduledPage=0;poolScroll=0;
       draw();
     });
-    const contexts = /* @__PURE__ */ new Map();
+    const contexts = new Map();
     for (const item of data.items) (item.contextCodes || []).forEach((code, index) => contexts.set(code, item.contexts[index] || code));
     if(filters.course!=='all'&&!contexts.has(filters.course)){
       filters.course='all';taskPage=0;scheduledPage=0;poolScroll=0;
@@ -606,16 +651,22 @@ function createPlannerController(options) {
         row.append(button(`Open ${item.title}`, () => onOpenItem?.(item.key), "task-title", item.title), el("p", "hint", item.contexts.join(" \xB7 "), true), el("p", "hint", effort));
         if (urgent.label) row.append(urgencyTag(urgent));
         if (isHistoricalTask(item, data.state, { now: now(), timeZone: options.timeZone })) row.append(el("span", "hint", "Historical task"));
+        const actionsRow = el("div", "pool-card-actions");
         if (item.type === "assignment") {
           row.draggable = true;
           row.addEventListener("dragstart", (e) => e.dataTransfer?.setData("application/x-canvas-planner-task", item.key));
-          row.append(button(`Arrange ${item.title}`, () => arrange(item.key), "text-button", "Arrange"));
+          actionsRow.append(button(`Arrange ${item.title}`, () => arrange(item.key), "text-button", "Arrange"));
         }
         if (!item.canvasCompleted && onComplete) {
           const complete = button(`Complete ${item.title}`, () => setCompletion(item.key, true), "text-button", completionStates.get(item.key)?.saving ? 'Saving…' : "\u2713 Complete");
           complete.disabled = Boolean(completionStates.get(item.key)?.saving);
-          row.append(complete);
-          if (completionStates.get(item.key)?.error) {const error = el('p', 'notice plan-completion-error', completionStates.get(item.key).error);error.setAttribute('role', 'alert');row.append(error);}
+          actionsRow.append(complete);
+        }
+        if (actionsRow.childElementCount) row.append(actionsRow);
+        if (!item.canvasCompleted && onComplete && completionStates.get(item.key)?.error) {
+          const error = el('p', 'notice plan-completion-error', completionStates.get(item.key).error);
+          error.setAttribute('role', 'alert');
+          row.append(error);
         }
         container.append(row);
       }
@@ -626,7 +677,7 @@ function createPlannerController(options) {
       renderCards(container,items.slice(page*10,page*10+10));
       if(items.length>10){
         const nav=el('nav','task-pagination');setLabel(nav,scheduledList?'Scheduled tasks pages':'Tasks pages');
-        const turn=offset=>{if(scheduledList)scheduledPage=page+offset;else taskPage=page+offset;draw();root.querySelector('.task-pool').scrollTop=0;poolScroll=0;};
+        const turn=offset=>{if(scheduledList)scheduledPage=page+offset;else taskPage=page+offset;poolScroll=0;draw();};
         const previous=button(scheduledList?'Previous scheduled tasks page':'Previous tasks page',()=>turn(-1),'control','‹');previous.disabled=page===0;
         const next=button(scheduledList?'Next scheduled tasks page':'Next tasks page',()=>turn(1),'control','›');next.disabled=page===pages-1;
         nav.append(previous,el('span','hint',{key:'Page {page} / {pages} · {count} tasks',values:{page:page+1,pages,count:items.length}}),next);container.insertBefore(nav,container.querySelector('.pool-card'));
@@ -649,7 +700,7 @@ function createPlannerController(options) {
     const clamped=today()<draft.range.startDate?draft.range.startDate:today()>draft.range.endDate?draft.range.endDate:today();
     if(!visibleWeek||addDays(visibleWeek,6)<draft.range.startDate||visibleWeek>draft.range.endDate)showDay(clamped);
     const panel=renderPlannerWeek({document,plan:draft,startDay:visibleWeek,today:today(),points:new Map(drawSeries.map(p=>[p.day,p])),segmentsByDay,tasks:drawResolved.tasks,events:fixedFacts(draft,data.items).map(event=>({...event,completed:Boolean(event.completed||data.completed[event.key])})),formatClock,dropNotice,completionStates,
-      onNavigate:(day,current)=>{showDay(current?clamped:day);dropNotice='';draw();if(current){weekScroll=9*HOUR_HEIGHT;root.querySelector('.week-scroll').scrollTop=weekScroll;}},
+      onNavigate:(day,current)=>{showDay(current?clamped:day);dropNotice='';if(current)weekScroll=9*HOUR_HEIGHT;draw();},
       onDrop:dropOnWeek,onEdit:arrange,onRemove:id=>{if(editing?.segmentId===id)editing=null;change({type:'removeSegment',id});},onLock:(id,locked)=>change({type:'lock',id,locked}),onOpen:key=>onOpenItem?.(key),onComplete:onComplete?setCompletion:undefined,
       urgency:task=>{const urgent=taskUrgency(data.items.find(i=>i.key===task.key)||task,{now:now(),lastEndAt:lastEndByTask.get(task.key),completed:task.completed});return {level:urgent.level,tag:urgent.label?urgencyTag(urgent):null};}
     });

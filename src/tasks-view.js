@@ -4,14 +4,14 @@ import { validDay } from "./dates.js";
 import { resolveEstimate } from "./estimates.js";
 import { taskList, taskGroup, taskDate, isHistoricalTask, isOverdueTask, isTaskComplete, historyCutoff, targetInstant, validateTaskPreferences, defaultTaskPreferences } from "./tasks.js";
 function createTasksController(options) {
-  const { document } = options, { el, button, input, field, select } = ui(document);
+  const { document } = options, { el, button, input, field, select, icon } = ui(document);
   const root = el("section", "task-agenda");
   let data = options, preferences = validateTaskPreferences(options.state.taskPreferences), busy = false, destroyed = false, notice = "", noticeKind = "error", undo = null;
   let estimate = 60, finishDay = "", finishTime = "", rangeStart = options.loadedRange?.startDate || "", rangeEnd = options.loadedRange?.endDate || "";
   let bulkEditor = null, moreFiltersOpen = false;
   let preferenceQueue = Promise.resolve();
-  const selected = /* @__PURE__ */ new Set();
-  const now = () => typeof options.now === "function" ? options.now() : options.now ?? /* @__PURE__ */ new Date();
+  const selected = new Set();
+  const now = () => typeof options.now === "function" ? options.now() : options.now ?? new Date();
   const facts = () => ({ now: now(), timeZone: options.timeZone });
   const rows = () => taskList(data.items, data.state, preferences, facts());
   const formatDate = (value) => {
@@ -127,9 +127,9 @@ function createTasksController(options) {
     const tools = el("div", "task-bulk");
     tools.setAttribute("role", "group");
     const total = visible.filter((i) => selected.has(i.key)).reduce((sum, i) => sum + resolveEstimate(i, data.state).minutes, 0);
+    const head = el("div", "task-bulk-head");
     const count = el("strong", "", `${selected.size} selected \xB7 ${formatMinutes(total)}`);
     count.dataset.selectionCount = "";
-    tools.append(count);
     const actions = el("div", "view-tools");
     actions.append(
       button("Complete selected tasks", () => apply({ completed: true }), "control primary", "Mark as complete"),
@@ -150,6 +150,8 @@ function createTasksController(options) {
       }, "text-button", "Clear selection")
     );
     actions.append(secondary);
+    head.append(count, actions);
+    tools.append(head);
     const minutes = input("Bulk estimate minutes", estimate, "number", (value) => {
       estimate = value;
     });
@@ -159,7 +161,7 @@ function createTasksController(options) {
     minutes.addEventListener("input", () => {
       estimate = Number(minutes.value);
     });
-    const effort = el("div", "view-tools");
+    const effort = el("div", "view-tools task-bulk-editor");
     effort.append(field("Estimated effort (minutes)", minutes), button("Set selected estimates", () => {
       estimate = Number(minutes.value);
       return apply({ estimate });
@@ -175,7 +177,7 @@ function createTasksController(options) {
     time.addEventListener("input", () => {
       finishTime = time.value;
     });
-    const target = el("div", "view-tools");
+    const target = el("div", "view-tools task-bulk-editor");
     target.append(field("Planned finish date", date), field("Finish time (optional)", time), button("Set selected planned finish", () => {
       finishDay = date.value;
       finishTime = time.value;
@@ -187,7 +189,6 @@ function createTasksController(options) {
       }
       return apply({ target: value });
     }, "control", "Set planned finish"), button("Clear selected planned finish", () => apply({ target: null }), "text-button", "Clear planned finish"));
-    tools.append(actions);
     if (bulkEditor === "estimate") tools.append(effort);
     if (bulkEditor === "target") tools.append(target, el("p", "hint", "Planned finish is your personal target; it does not change the Canvas deadline or schedule work blocks."));
     return tools;
@@ -254,15 +255,9 @@ function createTasksController(options) {
       range.append(el("p", "hint", "Tasks include selected calendars within this loaded range. Assignments without a Canvas deadline are not included."));
       const start = input("Tasks range start", rangeStart || data.loadedRange.startDate, "date", (value) => {
         rangeStart = value;
-      }), end = input("Tasks range end", rangeEnd || data.loadedRange.endDate, "date", (value) => {
+      }, { live: true }), end = input("Tasks range end", rangeEnd || data.loadedRange.endDate, "date", (value) => {
         rangeEnd = value;
-      });
-      start.addEventListener("input", () => {
-        rangeStart = start.value;
-      });
-      end.addEventListener("input", () => {
-        rangeEnd = end.value;
-      });
+      }, { live: true });
       range.append(field("Start date", start), field("End date", end), button("Load task date range", () => {
         rangeStart = start.value;
         rangeEnd = end.value;
@@ -295,7 +290,7 @@ function createTasksController(options) {
       root.append(message);
     }
     if (undo) root.append(button("Undo task changes", undoChanges, "text-button", "Undo"));
-    const groups = /* @__PURE__ */ new Map();
+    const groups = new Map();
     for (const item of visible) {
       const heading = taskGroup({ ...item, completed: isTaskComplete(item, data.state) }, preferences.group, facts());
       if (!groups.has(heading)) groups.set(heading, []);
@@ -327,8 +322,9 @@ function createTasksController(options) {
         meta.append(deadline, el("span", "agenda-effort", formatMinutes(resolveEstimate(item, data.state).minutes)));
         const target = data.state.targets?.[item.key];
         if (target) {
-          meta.append(el("span", "", "Planned finish"), el("span", "", target.time ? formatDate(targetInstant(target, options.timeZone)) : target.day, true));
-          if (targetInstant(target, options.timeZone) && item.dueAt && Date.parse(targetInstant(target, options.timeZone)) > Date.parse(item.dueAt)) meta.append(el("span", "urgency-tag red", "Target is after the deadline"));
+          const targetAt = targetInstant(target, options.timeZone);
+          meta.append(el("span", "", "Planned finish"), el("span", "", target.time ? formatDate(targetAt) : target.day, true));
+          if (targetAt && item.dueAt && Date.parse(targetAt) > Date.parse(item.dueAt)) meta.append(el("span", "urgency-tag red", "Target is after the deadline"));
         }
         const status = el("div", "agenda-status");
         if (item.canvasCompleted) status.append(el("span", "hint", "Completed in Canvas"));
@@ -337,7 +333,8 @@ function createTasksController(options) {
         if (isHistoricalTask(item, data.state, facts())) status.append(el("span", "hint", "Historical task"));
         if(!item.canvasCompleted && !selected.size){
           const label=`${complete?'Reopen':'Complete'} ${item.title}`;
-          const quick=button(label,()=>apply({completed:!complete},[item.key]),'quick-complete',complete?'↶':'✓');
+          const quick=button(label,()=>apply({completed:!complete},[item.key]),'quick-complete','');
+          quick.append(icon(complete?'undo':'check'));
           quick.title=translate(document,label);status.append(quick);
         }
         row.append(checkbox, title, meta, status);

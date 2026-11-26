@@ -70,7 +70,9 @@ export function mountNativeCalendarCompletion({document,storeFactory,loadProfile
     const currentStore = store, identity = identityVersion, version = ++localVersion;
     if (!currentStore) return;
     try {
-      const [local,planning] = await Promise.all([currentStore.load(),currentStore.loadPlanningState()]);
+      const {userState:local,planningState:planning} = currentStore.loadAll
+        ? await currentStore.loadAll()
+        : await Promise.all([currentStore.load(),currentStore.loadPlanningState()]).then(([userState,planningState])=>({userState,planningState}));
       if (stopped || identity !== identityVersion || version !== localVersion) return;
       state = {enabled:planning.settings.nativeCalendarCompletion === true,language:planning.settings.language,completed:local.completed};
     } catch {

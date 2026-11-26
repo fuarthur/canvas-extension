@@ -13,7 +13,7 @@ import { renderWorkloadView, renderDayList } from "./workload-view.js";
 import { renderPlanningSettings } from "./settings-view.js";
 import { createPlannerController } from "./planner-view.js";
 import { createTasksController } from "./tasks-view.js";
-import { isHistoricalTask, targetInstant } from "./tasks.js";
+import { isHistoricalTask, defaultTaskPreferences } from "./tasks.js";
 import {calendarLoadingRange,normalizeCalendarLoading} from './calendar-loading.js';
 function monthOf(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -27,7 +27,6 @@ function mountCalendarEntry({ document, onOpen }) {
   const button = ui(document).el("button", "btn", "Planning / \u89C4\u5212", true);
   button.dataset.planningEntry = "";
   button.type = "button";
-  button.className = "btn";
   setLabel(button, "Open planning calendar");
   button.setAttribute("aria-haspopup", "dialog");
   button.addEventListener("click", (event) => {
@@ -47,7 +46,7 @@ function mountCalendarEntry({ document, onOpen }) {
     button.remove();
   };
 }
-function monthFromCalendarHash(hash, now = /* @__PURE__ */ new Date()) {
+function monthFromCalendarHash(hash, now = new Date()) {
   const value = new URLSearchParams(String(hash).replace(/^#/, "")).get("view_start");
   return /^\d{4}-(0[1-9]|1[0-2])(-\d{2})?$/.test(value ?? "") ? value.slice(0, 7) : monthOf(now);
 }
@@ -63,7 +62,8 @@ function shortContext(name) {
   const courseCode = String(name || "").match(/\b[A-Z]{2,6}\s*\d{3}\b/);
   return courseCode ? courseCode[0] : String(name || "Personal").slice(0, 18);
 }
-function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, planClientFactory, reminderClientFactory, schedulerClientFactory, subscribeStorage, planningStoreFactory, initialMonth, now = () => /* @__PURE__ */ new Date() }) {
+const emptyPlanningState = (theme) => ({ settings: defaultSettings(), ...(theme ? { theme } : {}), estimates: {}, targets: {}, taskPreferences: defaultTaskPreferences(), allowSplitting: {}, plans: {}, warnings: [] });
+function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, planClientFactory, reminderClientFactory, schedulerClientFactory, subscribeStorage, initialMonth, now = () => new Date() }) {
   const document = host.ownerDocument;
   const root = host.shadowRoot || host.attachShadow({ mode: "open" });
   let open = false;
@@ -72,16 +72,13 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
   let lastNativeMonth = initialMonth;
   let snapshot = null;
   let store = null;
-  let planningStore = null;
   let unsubscribeStorage = null;
   let localVersion = 0;
   let userState = { starts: {}, completed: {} };
-  let planningState = { settings: defaultSettings(), estimates: {}, singleSessions: {}, plans: {}, warnings: [] };
+  let planningState = emptyPlanningState();
   let selectedDay = null;
   let planController = null;
   let tasksController = null;
-  let tasksUserId = null;
-  let controllerUserId = null;
   let loading = false;
   let refreshing = false;
   let loadingMore = false;
@@ -90,9 +87,9 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
   let notice = null;
   let requestId = 0;
   let activeTab = "calendar";
-  let draftSelection = /* @__PURE__ */ new Set();
+  let draftSelection = new Set();
   let saving = false;
-  const expandedWeeks = /* @__PURE__ */ new Set();
+  const expandedWeeks = new Set();
   const actionMenuSelector='.plan-more-actions[open],.bulk-more-actions[open],.week-block-actions[open]';
   const closeOutsideMenus=event=>{
     const target=event.composedPath()[0];
@@ -127,6 +124,14 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     });
     return button;
   }
+  function resetControllers() {
+    planController?.destroy(); planController = null;
+    tasksController?.destroy(); tasksController = null;
+    unsubscribeStorage?.(); unsubscribeStorage = null;
+    settingsEditor?.dispose(); settingsEditor = null; settingsEditorKey = '';
+    localVersion++;
+    detailView.reset();
+  }
   async function close(force = false) {
     if (force !== true && planController) {
       /* The retained draft may be suspended behind Settings. Its leave dialog */
@@ -141,17 +146,7 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
         return;
       }
     }
-    planController?.destroy();
-    planController = null;
-    controllerUserId = null;
-    tasksController?.destroy();
-    tasksController = null;
-    tasksUserId = null;
-    unsubscribeStorage?.();
-    unsubscribeStorage = null;
-    settingsEditor?.dispose();settingsEditor=null;settingsEditorKey='';
-    localVersion++;
-    detailView.reset();
+    resetControllers();
     open = false;
     systemTheme?.removeEventListener("change", onSystemThemeChange);
     requestId++;
@@ -196,24 +191,22 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
       }
     }
   }
+  async function readStoreState(targetStore, fallbackPlanning = emptyPlanningState()) {
+    if (targetStore.loadAll) return targetStore.loadAll();
+    const [nextUserState, nextPlanningState] = await Promise.all([
+      targetStore.load(),
+      targetStore.loadPlanningState ? targetStore.loadPlanningState() : fallbackPlanning
+    ]);
+    return { userState: nextUserState, planningState: nextPlanningState };
+  }
   function discardIdentity() {
     calendarSettingsOpen = false;
-    settingsEditor?.dispose();settingsEditor=null;settingsEditorKey='';reminderClient=null;reminderUserId=null;
-    detailView.reset();
-    snapshot = store = planningStore = null;
+    reminderClient = null; reminderUserId = null;
+    themeEditor = null; themeEditorUserId = null;
+    resetControllers();
+    snapshot = store = null;
     userState = { starts: {}, completed: {} };
-    planningState = { settings: defaultSettings(), theme: planningState.theme, estimates: {}, singleSessions: {}, plans: {}, warnings: [] };
-    themeEditor = null;
-    themeEditorUserId = null;
-    unsubscribeStorage?.();
-    unsubscribeStorage = null;
-    localVersion++;
-    planController?.destroy();
-    planController = null;
-    controllerUserId = null;
-    tasksController?.destroy();
-    tasksController = null;
-    tasksUserId = null;
+    planningState = emptyPlanningState(planningState.theme);
     selectedKey = selectedDay = null;
     notice = null;
     renderedTab = renderedDetailKey = null;
@@ -225,34 +218,17 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     /* which may fail even after Canvas has verified a different account. */
     if (snapshot && String(snapshot.profile.id) !== String(nextSnapshot.profile.id)) discardIdentity();
     const nextStore = storeFactory(nextSnapshot.profile.id);
-    const nextPlanningStore = planningStoreFactory?.(nextSnapshot.profile.id) || nextStore;
-    const nextUserState = await nextStore.load();
-    const nextPlanningState = nextPlanningStore.loadPlanningState ? await nextPlanningStore.loadPlanningState() : { settings: defaultSettings(), estimates: {}, singleSessions: {}, plans: {}, warnings: [] };
+    const { userState: nextUserState, planningState: nextPlanningState } = await readStoreState(nextStore);
     if (!open || currentRequest !== requestId) return false;
-    if (planController && String(controllerUserId) !== String(nextSnapshot.profile.id)) {
-      planController.destroy();
-      planController = null;
-      controllerUserId = null;
-      selectedKey = null;
-      selectedDay = null;
-    }
-    if (tasksController && String(tasksUserId) !== String(nextSnapshot.profile.id)) {
-      tasksController.destroy();
-      tasksController = null;
-      tasksUserId = null;
-      selectedKey = null;
-      selectedDay = null;
-    }
     unsubscribeStorage?.();
     unsubscribeStorage = null;
     localVersion++;
     snapshot = nextSnapshot;
     store = nextStore;
-    planningStore = nextPlanningStore;
     userState = nextUserState;
     planningState = nextPlanningState;
     // Best-effort loading appearance for the next page; failure cannot block calendar access.
-    planningStore.rememberAppearance?.().catch(() => {});
+    store.rememberAppearance?.().catch(() => {});
     draftSelection = new Set(snapshot.selectedCalendars || userState.selectedCalendars || snapshot.contexts.map((c) => c.code));
     if(reminderClientFactory&&String(reminderUserId)!==String(snapshot.profile.id)){
       reminderUserId=snapshot.profile.id;reminderClient=reminderClientFactory(reminderUserId);
@@ -332,9 +308,8 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
   function taskListController(items) {
     const data = { items: items || normalizeItems(snapshot, userState), state: combinedState(), contexts: snapshot.contexts.filter((context) => (snapshot.selectedCalendars || snapshot.contexts.map((c) => c.code)).includes(context.code)), loadedRange: snapshot.range };
     if (!tasksController) {
-      tasksUserId = snapshot.profile.id;
-      const capturedStore = planningStore;
-      const capturedUser = tasksUserId;
+      const capturedStore = store;
+      const capturedUser = snapshot.profile.id;
       let controller;
       const verifyAccount = () => {
         if (!open || String(snapshot?.profile.id) !== String(capturedUser) || tasksController !== controller) throw new Error("Canvas account changed. Open the planner again.");
@@ -386,10 +361,8 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
   async function refreshLocal() {
     const token = ++localVersion;
     const capturedStore = store;
-    const capturedPlanning = planningStore;
     const previousLoading=JSON.stringify(planningState.settings.calendarLoading);
-    const nextUser = await capturedStore.load();
-    const nextPlanning = capturedPlanning?.loadPlanningState ? await capturedPlanning.loadPlanningState() : planningState;
+    const { userState: nextUser, planningState: nextPlanning } = await readStoreState(capturedStore, planningState);
     if (!open || token !== localVersion || store !== capturedStore) return;
     userState = nextUser;
     planningState = nextPlanning;
@@ -432,9 +405,9 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     document,
     getData: () => ({ userState, planningState, notice, timeZone: snapshot?.profile.time_zone }),
     onStart: (key, day) => mutateLocal(() => store.setStart(key, day)),
-    onEstimate: (key, minutes) => mutateLocal(() => planningStore.setEstimate(key, minutes)),
-    onTarget: (key, target) => mutateLocal(() => planningStore.applyTaskBatch([key], { target })),
-    onAllowSplitting: (key, value) => mutateLocal(() => planningStore.setAllowSplitting(key, value)),
+    onEstimate: (key, minutes) => mutateLocal(() => store.setEstimate(key, minutes)),
+    onTarget: (key, target) => mutateLocal(() => store.applyTaskBatch([key], { target })),
+    onAllowSplitting: (key, value) => mutateLocal(() => store.setAllowSplitting(key, value)),
     onComplete: completeItem,
     onClose: () => {
       selectedKey = null;
@@ -527,7 +500,7 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
       const value = languageSelect.value;
       languageSelect.disabled = true;
       try {
-        await planningStore.setLanguage(value);
+        await store.setLanguage(value);
         await refreshLocal();
       } catch (cause) {
         languageSelect.value = getLanguage(document);
@@ -540,7 +513,7 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     general.append(languageField, languageNotice);
     if (!themeEditor || themeEditorUserId !== snapshot.profile.id) {
       themeEditorUserId = snapshot.profile.id;
-      const capturedStore = planningStore;
+      const capturedStore = store;
       const capturedUser = snapshot.profile.id;
       const current = () => open && themeEditor === editor && String(snapshot?.profile.id) === String(capturedUser);
       const editor = createThemeSettings({ document, value: planningState.theme, scope:planningState.themeScope, onSave: async (theme) => {
@@ -569,7 +542,7 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
       const editor = renderPlanningSettings({ document, state: planningState, contexts: snapshot.contexts, currentMonth:month, reminderClient, onSave: async (settings2) => {
         const current=()=>open&&settingsEditor===editor&&String(snapshot?.profile.id)===String(capturedUser);
         if(!current())throw new Error('Canvas account changed. Open the planner again.');
-        const capturedStore=planningStore;
+        const capturedStore=store;
         const previousKey = settingsEditorKey;
         /* Keep this form when the storage notification installs our own save. */
         settingsEditorKey = settingsSignature(settings2);
@@ -601,7 +574,7 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     const byKey = new Map(items.map((item) => [item.key, item]));
     let hoveredKey = null;
     let focusedKey = null;
-    const itemBars = /* @__PURE__ */ new Map();
+    const itemBars = new Map();
     const updateHighlights = () => {
       for (const [key, bars] of itemBars) {
         const highlighted = key === hoveredKey || key === focusedKey || key === selectedKey;
@@ -635,12 +608,12 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
       const shown = expandedWeeks.has(index) ? segments[index] : segments[index].slice(0, 4);
       shown.forEach((segment, barIndex) => {
         const item = byKey.get(segment.itemKey);
-        const bar = action(`Open ${item.title} in ${item.contexts.join(", ")}`, "", () => {
+        const bar = action({ key: "Open {title} in {contexts}", values: { title: item.title, contexts: item.contexts.join(", ") } }, "", () => {
           selectedKey = item.key;
           notice = null;
           render();
         }, `bar ${item.type}${item.completed ? " completed" : ""}`);
-        setLabel(bar, { key: "Open {title} in {contexts}", values: { title: item.title, contexts: item.contexts.join(", ") } });
+        bar.dataset.controlId = `Open ${item.title} in ${item.contexts.join(", ")}`;
         bar.append(el("span", "context-tag", shortContext(item.contexts[0]), true), el("span", "bar-title", `${item.completed ? "\u2713 " : ""}${item.title}`, true));
         bar.dataset.itemKey = item.key;
         if (!itemBars.has(item.key)) itemBars.set(item.key, []);
@@ -722,11 +695,24 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     header.append(identity);
     const controls = el("div", "controls");
     if (activeTab === "calendar" || activeTab === "workload") {
-      controls.append(action("Previous month", "\u2039", () => navigate(shiftMonth(month, -1))), el("span", "month-name", new Intl.DateTimeFormat(intlLocale(document), { month: "long", year: "numeric" }).format(/* @__PURE__ */ new Date(`${month}-01T12:00:00`))), action("Next month", "\u203A", () => navigate(shiftMonth(month, 1))), action("Today", "Today", () => navigate(todayDay().slice(0, 7))));
+      const monthNav = el("div", "month-nav");
+      const prevMonth = action("Previous month", "", () => navigate(shiftMonth(month, -1)), "control icon-button");
+      prevMonth.append(icon("chevronLeft"));
+      const nextMonth = action("Next month", "", () => navigate(shiftMonth(month, 1)), "control icon-button");
+      nextMonth.append(icon("chevronRight"));
+      monthNav.append(
+        prevMonth,
+        el("span", "month-name", new Intl.DateTimeFormat(intlLocale(document), { month: "long", year: "numeric" }).format(/* @__PURE__ */ new Date(`${month}-01T12:00:00`))),
+        nextMonth,
+        action("Today", "Today", () => navigate(todayDay().slice(0, 7)))
+      );
+      controls.append(monthNav);
     }
     const refresh = action("Refresh calendar", "", () => load(true), 'control icon-button');
     refresh.append(icon('refresh'));refresh.title=translate(document,'Refresh calendar');
-    controls.append(refresh, action("Close planning calendar", "\xD7", close, "close"));
+    const closeBtn = action("Close planning calendar", "", close, "close");
+    closeBtn.append(icon("close"));closeBtn.title=translate(document,"Close planning calendar");
+    controls.append(refresh, closeBtn);
     header.append(controls);
     shell.append(header);
     const tabs = el("nav", "tabs");
@@ -801,20 +787,21 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
       else if (activeTab === "planner") {
         const data = { items, state: planningState, completed: userState.completed, loadedRange: snapshot.range };
         if (!planController) {
-          controllerUserId = snapshot.profile.id;
           planController = createPlannerController({ document, ...data, planClient: planClientFactory?.(snapshot.profile.id) || { save: async () => ({ ok: false, message: "Plan storage is unavailable." }), remove: async () => ({ ok: false, message: "Plan storage is unavailable." }) }, now, schedulerClient: schedulerClientFactory?.(snapshot.profile.id), timeZone: snapshot.profile.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone, onOpenItem: (key) => {
             selectedKey = key;
             render();
-          }, onComplete: completeItem, onReloadPlans: () => planningStore.loadPlanningState(), ensureRange: ensurePlanRange });
+          }, onComplete: completeItem, onReloadPlans: () => store.loadPlanningState(), ensureRange: ensurePlanRange });
         } else planController.setData(data, { render: false });
         body.append(planController.render());
       } else body.append(calendar(activeItems(items)));
       if (snapshot.selectedCalendars?.length === 0) body.append(el("p", "hint", "No calendars selected. Choose calendars in Settings."));
-      const selected = items.find((item) => item.key === selectedKey);
-      if (selected) shell.append(detailView.render(selected));
     }
     if (notice && activeTab !== "settings" && !selectedKey) body.append(el("p", "notice", notice));
     shell.append(body);
+    if (snapshot && activeTab !== "settings" && selectedKey && !loadingScreen && (!error || snapshot?.range)) {
+      const selected = normalizeItems(snapshot, userState).find((item) => item.key === selectedKey);
+      if (selected) shell.append(detailView.render(selected));
+    }
     backdrop.append(shell);
     root.replaceChildren(style, backdrop);
     if (focusId) {

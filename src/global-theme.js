@@ -25,10 +25,9 @@ const protectedRegions=[
  '.complete_icon','.in_progress_icon','.locked_icon','.icon-publish','.icon-unpublish',
  'svg','canvas','img','video','iframe'
 ];
-const safe=protectedRegions.map(s=>`:not(${s}):not(${s} *)`).join('');
+const safe=`:not(${protectedRegions.join(',')}):not(${protectedRegions.map(s=>`${s} *`).join(',')})`;
 const root='html[data-canvas-planning-theme]';
-const selector=values=>values.map(value=>`${root} ${value}${safe}`).join(',\n');
-const rule=(values,body)=>`${selector(values)}{${body}}`;
+const rule=(values,body)=>`${root} :where(${values.join(',')})${safe}{${body}}`;
 
 export function globalThemeCss(theme,systemDark=false){
  const {scheme,variables:v}=canvasThemePalette(theme,systemDark);
@@ -42,8 +41,10 @@ export function globalThemeCss(theme,systemDark=false){
  const titles=['#dashboard_header_container [class*="view-heading"]','.planner-day','.planner-day h2','.planner-day h2 span','.planner-day [class*="view-text"]','.ig-header-title','.ig-header-title .name','.ig-info','.ig-info .module-item-title','.assignment-title','.assignment-name','#calendar_header h2','#calendar_header h2 button','#minical h2'];
  const muted=['.planner-day .PlannerItem-styles__type','.planner-day .PlannerItem-styles__type span','.planner-day .PlannerItem-styles__metrics','.planner-day .PlannerItem-styles__metrics span','.ig-details','.ig-details .due_date_display','.points_possible','.muted','.ic-Table caption','.ic-Form-help-text'];
  // Each neutral label uses the background of its containing UI, including opposite custom colors.
- const withinSurface=values=>values.map(value=>`:is(${surfaces.join(',')}) ${value}`);
+ const surfaceScope=`:where(${surfaces.join(',')})`;
+ const withinSurface=values=>[`${surfaceScope} :where(${values.join(',')})`];
  const focus=neutralButtons.concat(inputs,links).map(value=>`${value}:focus-visible`);
+ const activeAccent=readableColor(v.accent,v['accent-soft']);
  return `
 ${root}{background-color:${v.bg}!important;color-scheme:${scheme};${['bg','surface','text','accent'].map(k=>`--cp-canvas-${k}:${v[k]};`).join('')}}
 ${rule(['body','#wrapper','#main','#content','#not_right_side','#right-side','.ic-app-main-content','.ic-Layout-wrapper','.ic-Layout-contentMain','.ic-Layout-columns'],bg)}
@@ -51,15 +52,16 @@ ${rule(['#header','.ic-app-header'],bg)}
 ${rule(['#header .ic-app-header__logomark-container','#header .ic-app-header__secondary-navigation','#header #primaryNavToggle','#header .ic-app-header__menu-list','#header .ic-app-header__menu-list-item','#header .ic-app-header__menu-list-link','#header .menu-item__text'],`background-color:transparent!important;background-image:none!important;box-shadow:none!important;`)}
 ${rule(['#header .ic-app-header__menu-list-link','#header .ic-app-header__menu-list-link .menu-item__text','#primaryNavToggle'],`color:${v['text-on-bg']}!important;`)}
 ${root} #header .ic-icon-svg{fill:${v['text-on-bg']}!important;}
-${root} #header .ic-app-header__menu-list-item--active .ic-icon-svg{fill:${readableColor(v.accent,v['accent-soft'])}!important;}
-${rule(['#header .ic-app-header__menu-list-item--active','#header .ic-app-header__menu-list-item--active .ic-app-header__menu-list-link','#section-tabs .active','#section-tabs .active a'],`background-color:${v['accent-soft']}!important;color:${readableColor(v.accent,v['accent-soft'])}!important;`)}
-${rule(['#header .ic-app-header__menu-list-item--active .menu-item__text'],`color:${readableColor(v.accent,v['accent-soft'])}!important;`)}
+${root} #header .ic-app-header__menu-list-item--active .ic-icon-svg{fill:${activeAccent}!important;}
+${rule(['#header .ic-app-header__menu-list-item--active','#header .ic-app-header__menu-list-item--active .ic-app-header__menu-list-link'],`background-color:${v['accent-soft']}!important;color:${activeAccent}!important;`)}
+${rule(['#header .ic-app-header__menu-list-item--active .menu-item__text'],`color:${activeAccent}!important;`)}
 ${rule(['#header .ic-app-header__menu-list-item:not(.ic-app-header__menu-list-item--active) .ic-app-header__menu-list-link:hover'],`background-color:${v.surface}!important;`)}
 ${rule(['#header .ic-app-header__menu-list-link:focus-visible'],`outline:2px solid ${v['focus-on-bg']}!important;outline-offset:-3px;`)}
 ${rule(surfaces,surface)}
 ${rule(['.ig-row:hover','.ic-Table tr:hover td','.table tr:hover td','.ui-menu-item:hover','.dropdown-menu li:hover'],`background-color:${v.raised}!important;`)}
 ${rule(links,`color:${v['link-on-bg']}!important;`)}
 ${rule(withinSurface(links),`color:${v['link-on-surface']}!important;`)}
+${rule(['#section-tabs .active','#section-tabs .active a'],`background-color:${v['accent-soft']}!important;color:${activeAccent}!important;`)}
 ${rule(titles,`color:${v['text-on-bg']}!important;`)}
 ${rule(withinSurface(titles),`color:${v['text-on-surface']}!important;`)}
 ${rule(muted,`color:${v['muted-on-bg']}!important;`)}

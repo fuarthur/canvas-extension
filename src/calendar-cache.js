@@ -1,19 +1,16 @@
 import {validDay} from './dates.js';
+import {serialized} from './storage.js';
+import {newId} from './ui.js';
 
 export const SNAPSHOT_RETENTION_MS=24*60*60*1000;
 const MAX_BYTES=2*1024*1024;
-const queues=new WeakMap();
 export function createCalendarCache(storageArea,hostname='canvas.illinois.edu') {
   if(!storageArea)return null;
   // Keep cache notifications separate from planning preferences and mutations.
   const prefix=`canvas-calendar-cache:${hostname}:v1:`,key=userId=>`${prefix}${userId}`;
   const stateKey=`${prefix}state`;
   const readState=async()=>({sequence:0,epoch:'initial',users:{},...(await storageArea.get(stateKey))[stateKey]});
-  const transaction=operation=>{
-    if(globalThis.navigator?.locks)return navigator.locks.request(`${prefix}write`,operation);
-    const next=(queues.get(storageArea)||Promise.resolve()).then(operation);
-    queues.set(storageArea,next.catch(()=>{}));return next;
-  };
+  const transaction=operation=>serialized(storageArea,`${prefix}write`,operation);
   return {
     async begin(userId) {
       return transaction(async()=>{
@@ -44,7 +41,7 @@ export function createCalendarCache(storageArea,hostname='canvas.illinois.edu') 
     },
     async clear(userId) {
       await transaction(async()=>{
-        const state=await readState(),epoch=globalThis.crypto?.randomUUID?.()||`${Date.now()}:${Math.random()}`;
+        const state=await readState(),epoch=newId('epoch');
         if(userId!=null)state.users[userId]=epoch;else {state.epoch=epoch;state.users={};}
         // Preserve an invalidation tombstone. Responses already in flight in
         // other tabs cannot recreate snapshots after this account signs out.

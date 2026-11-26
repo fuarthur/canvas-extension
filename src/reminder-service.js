@@ -2,6 +2,7 @@ import {evaluateReminders} from './reminder-policy.js';
 import {normalizeItems} from './model.js';
 import {notificationIdForToken,formatReminderNotification,safeReminderUrl} from './reminder-notification.js';
 import {translateForLanguage} from './i18n.js';
+import {validPlanningSender} from './plan-service.js';
 
 const hostname='canvas.illinois.edu',TTL=24*3600000,PERIOD=15*60000;
 export const REMINDER_ACTIVE_KEY='canvas-planner:canvas.illinois.edu:reminder-active:v1';
@@ -11,7 +12,7 @@ export const REMINDER_MESSAGES=['REMINDER_ACCOUNT_SEEN','REMINDER_STATUS','REMIN
 const runtimeKey=id=>'canvas-planner:'+hostname+':'+id+':reminders:v1';
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const fault=code=>Object.assign(new Error(code),{code});
-const validSender=sender=>{try{const url=new URL(sender?.url);return url.origin==='https://'+hostname&&url.pathname==='/calendar'&&sender.frameId===0;}catch{return false;}};
+const validSender=sender=>validPlanningSender(sender,{topFrame:true});
 
 export function createReminderService({storageArea,storeFactory,fetchProfile,loadSnapshot,alarms,notifications,formatNotification=formatReminderNotification,now=Date.now}){
  let active=null,version=0,identityVersion=0,tail=Promise.resolve(),storageFailure=null;
@@ -25,14 +26,15 @@ export function createReminderService({storageArea,storeFactory,fetchProfile,loa
  };
  const empty=id=>({schemaVersion:1,scope:{hostname,userId:String(id)},fallbackSelection:null,snapshot:null,ledger:{},notifications:{},status:{state:'waiting',permission:'unknown',lastSyncedAt:null}});
  async function readRuntime(id){
-  const record=(await storageArea.get(null))[runtimeKey(id)];if(record==null)return empty(id);
+  const key=runtimeKey(id),record=(await storageArea.get(key))[key];if(record==null)return empty(id);
   if(record.schemaVersion!==1||record.scope?.hostname!==hostname||record.scope?.userId!==String(id)||!object(record.ledger)||!object(record.notifications))throw fault('STORAGE');
   if(record.snapshot&&(!Array.isArray(record.snapshot.items)||!Number.isFinite(record.snapshot.syncedAt)||String(record.snapshot.profile?.id)!==String(id)))throw fault('STORAGE');
   return record;
  }
  const save=async(record,ticket)=>{check(ticket);await storageArea.set({[runtimeKey(record.scope.userId)]:record});check(ticket);};
  async function inputs(id,record){
-  const store=storeFactory(id),[user,planning]=await Promise.all([store.load(),store.loadPlanningState()]);
+  const store=storeFactory(id);
+  const {userState:user,planningState:planning}=store.loadAll?await store.loadAll():await Promise.all([store.load(),store.loadPlanningState()]).then(([userState,planningState])=>({userState,planningState}));
   return {settings:planning.settings.reminders,language:planning.settings.language||'en',completed:user.completed||{},selectedCalendars:user.selectedCalendars??record.fallbackSelection};
  }
  function policy(record,input,ledger=record.ledger){return evaluateReminders({scope:record.scope,items:record.snapshot?.items||[],...input,ledger,now:now()});}
@@ -101,19 +103,12 @@ export function createReminderService({storageArea,storeFactory,fetchProfile,loa
   for(const entry of result.skipped)record.ledger[entry.token]={state:'skipped',dueAt:entry.dueAt,updatedAt:now()};
   await save(record,ticket);
   if(permission==='granted')for(const delivery of result.deliveries){
-   input=await inputs(record.scope.userId,record);check(ticket);
-   if(!policy(record,input).deliveries.some(d=>d.token===delivery.token))continue;
+   check(ticket);
    const id=await notificationIdForToken(delivery.token);check(ticket);
    record.ledger[delivery.token]={state:'pending',dueAt:Date.parse(delivery.item.dueAt),updatedAt:now()};
    record.notifications[id]={token:delivery.token,itemKey:delivery.item.key,dueAt:Date.parse(delivery.item.dueAt),url:safeReminderUrl(delivery.item.url)};
-   try{
-    await save(record,ticket);
-    input=await inputs(record.scope.userId,record);check(ticket);
-    const ledger={...record.ledger};delete ledger[delivery.token];
-    if(!policy(record,input,ledger).deliveries.some(d=>d.token===delivery.token)){
-     await releaseReservation(record.scope.userId,delivery.token,id);delete record.ledger[delivery.token];delete record.notifications[id];continue;
-    }
-   }catch(error){if(error.code==='CANCELLED')await releaseReservation(record.scope.userId,delivery.token,id);throw error;}
+   try{await save(record,ticket);}
+   catch(error){if(error.code==='CANCELLED')await releaseReservation(record.scope.userId,delivery.token,id);throw error;}
    try{
     const content=formatNotification({item:delivery.item,profile:record.snapshot.profile,language:input.language,now:now()});
     await notifications.create({id,...content});
@@ -125,7 +120,7 @@ export function createReminderService({storageArea,storeFactory,fetchProfile,loa
    if(ticket!==version){await notifications.clear(id).catch(()=>{});delete record.notifications[id];}
    await storageArea.set({[runtimeKey(record.scope.userId)]:record});check(ticket);
   }
-  input=await inputs(record.scope.userId,record);check(ticket);result=policy(record,input);
+  result=policy(record,input);
   record.status=await status(record,input);await save(record,ticket);await schedule(record,input,result.nextAt,permission);
  }
  async function sync(profile){
@@ -154,7 +149,7 @@ export function createReminderService({storageArea,storeFactory,fetchProfile,loa
  const service={
   invalidate(changes){if(relevant(changes))version++;},
   start(){return enqueue(async()=>{
-   const pointer=(await storageArea.get(null))[REMINDER_ACTIVE_KEY];
+   const pointer=(await storageArea.get(REMINDER_ACTIVE_KEY))[REMINDER_ACTIVE_KEY];
    if(pointer?.schemaVersion===1&&pointer.hostname===hostname&&/^\d+$/.test(pointer.userId)){active=pointer;await sync();}
    else{await alarms.remove(REMINDER_REFRESH_ALARM);await alarms.remove(REMINDER_NEXT_ALARM);}
   });},

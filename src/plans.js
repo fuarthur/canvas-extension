@@ -6,7 +6,7 @@ export function snapshotTask(item,state){const allowSplitting=state.allowSplitti
 export function createPlan({id,name,items,state,startDate,endDate,timeZone,now}){
  if(dayCount(startDate,endDate)>180||validateSchedule(state.settings.schedule).length)throw new Error('Choose a valid plan range of 1–180 days.');
  const tasks={};for(const item of items){if(item.completed||state.completed?.[item.key]||isHistoricalTask(item,state,{now,timeZone}))continue;const included=item.type==='assignment'?item.endDay<=endDate:item.startDay<=endDate&&item.endDay>=startDate;if(included)tasks[item.key]=snapshotTask(item,state);}
- const stamp=new Date(now).toISOString();return {schemaVersion:1,id,name,revision:0,createdAt:stamp,updatedAt:stamp,timeZone,range:{startDate,endDate},schedule:structuredClone(state.settings.schedule),nonSplitThresholdMinutes:nonSplitThreshold(state.settings),tasks,segments:[],basisFingerprint:''};
+ const stamp=new Date(now).toISOString();return {schemaVersion:1,id,name,revision:0,createdAt:stamp,updatedAt:stamp,timeZone,range:{startDate,endDate},schedule:structuredClone(state.settings.schedule),nonSplitThresholdMinutes:nonSplitThreshold(state.settings),tasks,segments:[]};
 }
 export function copyPlan(plan,{id,name,now}){const stamp=new Date(now).toISOString();return {...structuredClone(plan),id,name,revision:0,createdAt:stamp,updatedAt:stamp};}
 export function updatePlan(plan,op){

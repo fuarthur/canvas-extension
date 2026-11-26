@@ -279,29 +279,29 @@ async function fetchSnapshotData({fetchImpl, profile, userId, savedSelection, ca
   const events = [];
   const assignments = [];
   let results;
-  try {results=await Promise.all(requests);}catch(error){
-    if(error.code!=='AUTH')error.snapshot={profile,contexts:uniqueContexts,selectedCalendars,unavailableCalendars:[],events:[],assignments:[],range:null,warnings:[]};
+  try {
+    results = await Promise.all(requests);
+    for (const result of results) for (const code of result.denied) cached.denied[result.type].add(code);
+    const denied = new Set(selectedCalendars.filter(code => types.some(type=>cached.denied[type].has(code))));
+    if (selectedCalendars.length && !results.some(result => result.readable)) {
+      const error = new CanvasApiError('FORBIDDEN', 'Canvas denied access to all selected calendars. Choose other calendars in Settings or retry access.');
+      error.snapshot = { profile, contexts: uniqueContexts, selectedCalendars, unavailableCalendars: [...denied], events: [], assignments: [], range, warnings: [] };
+      throw error;
+    }
+    const warnings = denied.size ? [
+      `Some calendar data could not be loaded because Canvas denied access: ${uniqueContexts.filter(context => denied.has(context.code)).map(context => context.name || context.code).join(', ')}.`
+    ] : [];
+    for (const result of results) (result.type === 'event' ? events : assignments).push(...result.rows);
+    const enrichedAssignments = await Promise.all(assignments.map(async record => {
+      if (record.assignment && 'due_at' in record.assignment && 'unlock_at' in record.assignment) return record;
+      const identity = assignmentIdentity(record);
+      if (!identity) return record;
+      const detail = (await getJson(fetchImpl, `${ORIGIN}/api/v1/courses/${identity.courseId}/assignments/${identity.id}`)).body;
+      return { ...record, assignment: { ...record.assignment, ...detail } };
+    }));
+    return { profile, contexts: uniqueContexts, selectedCalendars, unavailableCalendars: [...denied], events, assignments: enrichedAssignments, range, warnings };
+  } catch(error) {
+    if (error.code !== 'AUTH') error.snapshot ??= { profile, contexts: uniqueContexts, selectedCalendars, unavailableCalendars: [], events: [], assignments: [], range: null, warnings: [] };
     throw error;
   }
-  for (const result of results) for (const code of result.denied) cached.denied[result.type].add(code);
-  const denied = new Set(selectedCalendars.filter(code => types.some(type=>cached.denied[type].has(code))));
-  if (selectedCalendars.length && !results.some(result => result.readable)) {
-    const error = new CanvasApiError('FORBIDDEN', 'Canvas denied access to all selected calendars. Choose other calendars in Settings or retry access.');
-    error.snapshot = { profile, contexts: uniqueContexts, selectedCalendars, unavailableCalendars: [...denied], events: [], assignments: [], range, warnings: [] };
-    throw error;
-  }
-  const warnings = denied.size ? [
-    `Some calendar data could not be loaded because Canvas denied access: ${uniqueContexts.filter(context => denied.has(context.code)).map(context => context.name || context.code).join(', ')}.`
-  ] : [];
-  for (const result of results) {
-    (result.type === 'event' ? events : assignments).push(...result.rows);
-  }
-  const enrichedAssignments = await Promise.all(assignments.map(async record => {
-    if (record.assignment && 'due_at' in record.assignment && 'unlock_at' in record.assignment) return record;
-    const identity = assignmentIdentity(record);
-    if (!identity) return record;
-    const detail = (await getJson(fetchImpl, `${ORIGIN}/api/v1/courses/${identity.courseId}/assignments/${identity.id}`)).body;
-    return { ...record, assignment: { ...record.assignment, ...detail } };
-  }));
-  return { profile, contexts: uniqueContexts, selectedCalendars, unavailableCalendars: [...denied], events, assignments: enrichedAssignments, range, warnings };
 }

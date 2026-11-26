@@ -14,7 +14,7 @@ function safeCanvasLink(value) {
 }
 function createTaskDetailView(options) {
   const { document, getData } = options;
-  const { el, button, input, field } = ui(document);
+  const { el, button, input, field, icon } = ui(document);
   let key = null, panel = null, target = null, targetDirty = false, currentItem = null;
   let baseline = null, generation = 0, notice = "", planningOpen = false;
   let effortDraft = null, effortDirty = false, effortRevision = 0, effortAttempt = 0;
@@ -89,11 +89,13 @@ function createTaskDetailView(options) {
       }
     }
     const head = el("div", "detail-head");
-    head.append(el("h2", "", item.title, true), button("Close details", () => {
+    const closeBtn = button("Close details", () => {
       reset();
       options.onClose();
-    }, "close", "\xD7"));
-    panel.append(head, el("p", "", item.contexts.join(" \xB7 ") || translate(document, "Personal"), true));
+    }, "close", "");
+    closeBtn.append(icon("close"));
+    head.append(el("h2", "", item.title, true), closeBtn);
+    panel.append(head, el("p", "detail-context", item.contexts.join(" \xB7 ") || translate(document, "Personal"), true));
     const facts = el("dl");
     const formatDate = (value) => {
       if (!value) return "\u2014";

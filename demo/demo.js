@@ -58,7 +58,7 @@ if (!embedded) {
     const host = document.createElement('div');
     host.id = 'canvas-planning-calendar-root';
     planner = mountPlanner({host, initialMonth: '2026-11', now,
-      storeFactory: () => store, planningStoreFactory: () => store,
+      storeFactory: () => store,
       subscribeStorage: (_scope, listener) => area.subscribe(listener),
       loadSnapshot: async (_month, options = {}) => {
         const snapshot = createDemoData(scenario);

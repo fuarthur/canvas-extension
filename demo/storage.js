@@ -1,20 +1,11 @@
+import {serialized} from '../src/storage.js';
 // An isolated Chrome-storage-shaped adapter. It never touches extension storage.
-const mutationQueues = new WeakMap();
 export function createDemoStorage(localStorage, scenario = 'standard', window) {
   if (!['standard', 'capacity'].includes(scenario)) throw new Error('Unknown demo scenario.');
   const storageKey = `canvas-planner-demo:v1:${scenario}`;
   const listeners = new Set();
   let fail = false;
-  const mutate = operation => {
-    if (window?.navigator?.locks) return window.navigator.locks.request(`${storageKey}:mutate`, operation);
-    let queues = mutationQueues.get(localStorage);
-    if (!queues) { queues = new Map(); mutationQueues.set(localStorage, queues); }
-    const next = (queues.get(storageKey) || Promise.resolve()).then(operation);
-    const tail = next.catch(() => {});
-    queues.set(storageKey, tail);
-    tail.then(() => { if (queues.get(storageKey) === tail) queues.delete(storageKey); });
-    return next;
-  };
+  const mutate = operation => serialized(localStorage, `${storageKey}:mutate`, operation, window?.navigator?.locks);
   const read = () => {
     let raw;
     try { raw = localStorage.getItem(storageKey); }
