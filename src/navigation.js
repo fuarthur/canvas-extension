@@ -49,10 +49,10 @@ export function renderNavigation({document, activeTab, disabled, action, changeT
   const controls = el('div', 'controls');
   const search = action('Search all calendars', '', find, 'control open-search');
   const shortcut = /Mac|iPhone|iPad/.test(document.defaultView.navigator.platform) ? '⌘ K' : 'Ctrl K';
-  setLabel(search, {key:'{action} · {shortcut}',values:{action:translate(document,'Find'),shortcut}});
+  setLabel(search, ['Find', shortcut]);
   search.setAttribute('aria-keyshortcuts', 'Meta+K Control+K');
   search.title = translate(document, 'Find a task') + ' (' + shortcut + ')';
-  search.append(icon('search'), el('span', '', 'Find'), el('kbd', '', shortcut, true));
+  search.append(icon('search'), el('span', '', 'Find'), ' ', el('kbd', '', shortcut, true));
   search.disabled = disabled;
   controls.append(search);
   for (const [name, label, fn] of [['refresh', 'Refresh calendar', refresh], ['close', 'Close planning calendar', close]]) {

@@ -11,10 +11,10 @@ Four checks reproduced issues on the development baseline and passed after the f
 | Check | Result |
 | --- | --- |
 | Node.js 22.23.5 on macOS arm64 | A clean installation passed 520 Node tests. npm reported a deprecation warning for the transitive development dependency `whatwg-encoding`. |
-| Chromium 156.0.8078.4 | 30 Playwright tests passed. The installation test used a fresh extraction of the actual ZIP. |
+| Chromium 156.0.8078.4 | 32 Playwright tests passed. The installation test used a fresh extraction of the actual ZIP. |
 | Offline file | With networking disabled, saved a plan, reloaded it and reset the selected sample. At 320 px, switched the toolbar and an unsaved draft to Chinese, saved, reloaded, changed scenarios, then switched back to English. The captioned walkthrough separately checked six exported calendar events. |
 | Accessibility | [Playwright and axe](../e2e/accessibility.spec.js) checked 22 states at 1280 px in English with the light theme and the same 22 at 390 px in Chinese with the dark theme. Zero reported violations for the selected WCAG 2.0 and 2.1 A and AA tags. No page overflow beyond the one-pixel tolerance. |
-| Keyboard | Checked the search overlay, focus return, calendar day and week navigation, chart selection, tabs and editing at narrow widths. |
+| Keyboard | Checked the search overlay, focus return, calendar day and week navigation, chart selection, tabs and editing at narrow widths. Two tests check that the search button reads as `Find Ctrl K` and `Find ⌘ K` on their respective platforms. |
 | Persistence | Checked stale versions, a failed save followed by a retry, concurrent tabs, saved study records, undo, local completion and a timer surviving reload. |
 | Build | Two builds produced byte-identical ZIPs. All 13 extracted files match the runtime files in `dist`. The package includes only runtime files, excluding prior builds. |
 | Scope | The version remains 0.3.9. Host access stays on `https://canvas.illinois.edu/*`. Permissions remain `storage`, `alarms` and `notifications`. The lockfile pins the transitive development dependency `ws` to 8.23.1. `npm audit` reported zero known issues on this run. |
@@ -23,7 +23,7 @@ Four checks reproduced issues on the development baseline and passed after the f
 
 For a second calendar-file check, I ran ical.js 2.2.1 in a temporary directory with no change to project dependencies. I opened the Chinese demo offline in a Tokyo browser time zone and exported the six-block plan. The parser found six unique event IDs. All six titles, calendar sequence numbers and start and end instants matched the saved plan. A separate long Chinese title with emoji, punctuation and a line break survived parsing. A block from 01:15 CDT to 01:45 CST on November 1, 2026 imported as 90 elapsed minutes. This was a file parser check. It did not add anything to a real calendar.
 
-ZIP SHA-256 is `a91c44e967fe3201302793e4f27df824c953983d3877b2ad77e0aec4cfaf6bed`.
+ZIP SHA-256 is `dca054db42a5d06b9d386e147f5addb737deb06e0b8ed5dfb07ef25ce232d83c`.
 
 ## Time from Generate to preview
 

@@ -12,6 +12,22 @@ async function workspace(page) {
   return {frame, tab, control, errors};
 }
 
+for (const [platform, shortcut] of [
+  ['Linux x86_64', 'Ctrl K'],
+  ['MacIntel', '⌘ K']
+]) {
+  test(`the search button name includes its visible ${shortcut} shortcut`, async ({page}) => {
+    await page.addInitScript((value) => Object.defineProperty(navigator, 'platform', {value}), platform);
+    const {control} = await workspace(page);
+    const search = control('Search all calendars');
+    await expect(search.locator('kbd')).toBeVisible();
+    await expect(search.locator('kbd')).toHaveText(shortcut);
+    const report = await new AxeBuilder({page}).withRules(['label-content-name-mismatch']).analyze();
+    expect(report.violations.map((issue) => issue.id)).toEqual([]);
+    await expect(search).toHaveAccessibleName('Find ' + shortcut);
+  });
+}
+
 for (const [width, language, theme] of [
   [1280, 'en', 'light'],
   [390, 'zh-CN', 'dark']
