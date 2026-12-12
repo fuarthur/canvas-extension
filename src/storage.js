@@ -1,12 +1,14 @@
+import {hasValidLog} from './block-progress.js';
 import {validLanguage} from './i18n.js';
 import {defaultTheme,validTheme,normalizeTheme} from './themes.js';
 import {appearanceAccountKey,loadInitialAppearance,normalizeThemeScope,validThemeScope,saveThemeScope} from './appearance.js';
 import {defaultSettings,validateSettings,validateSchedule,validMinutes} from './planning-settings.js';
 import {validDay,dayCount,validInstant} from './dates.js';
 export {validInstant} from './dates.js';
-import {validTarget,defaultTaskPreferences,validateTaskPreferences} from './tasks.js';
+import {validItemKey,validTarget,defaultTaskPreferences,validateTaskPreferences} from './tasks.js';
 import {defaultReminderSettings,validateReminderSettings} from './reminder-settings.js';
 import {newId} from './ui.js';
+import {focusStorageKey,nextFocus,validFocus} from './focus.js';
 const serialQueues=new WeakMap();
 // Live content pages share Canvas's origin, so Web Locks serialize their
 // read/compare/write transactions. The fallback keeps store instances ordered
@@ -25,6 +27,8 @@ export async function loadInitialTheme(storageArea,hostname){
 }
 export function createPlannerStore(storageArea, hostname, userId) {
   const prefix = `canvas-planner:${hostname}:${userId}:`;
+  const focusKey = focusStorageKey(hostname,userId);
+  const readFocus = entries => validFocus(entries[focusKey]) ? entries[focusKey] : null;
   const startKey = itemKey => `${prefix}start:${itemKey}`;
   const completedKey = itemKey => `${prefix}completed:${itemKey}`;
   const versionKey=key=>`${prefix}task-version:${key.slice(prefix.length)}`;
@@ -41,7 +45,7 @@ export function createPlannerStore(storageArea, hostname, userId) {
     return state;
   }
   function parsePlanningState(entries){
-    const state = {settings:defaultSettings(),estimates:{},targets:{},taskPreferences:defaultTaskPreferences(),singleSessions:{},allowSplitting:{},plans:{},warnings:[]};
+    const state = {focus:readFocus(entries),settings:defaultSettings(),estimates:{},targets:{},taskPreferences:defaultTaskPreferences(),singleSessions:{},allowSplitting:{},plans:{},warnings:[]};
     if(entries[`${prefix}settings:v1`] != null) {
       let saved=entries[`${prefix}settings:v1`];
       if(saved?.reminders!=null&&!validateReminderSettings(saved.reminders).value){
@@ -87,6 +91,16 @@ export function createPlannerStore(storageArea, hostname, userId) {
       await writeField(completedKey(itemKey),Boolean(completed));
     },
     async loadPlanningState() { return parsePlanningState(await storageArea.get(null)); },
+    updateFocus(expectedId,action,nowMs=Date.now()){
+      return serialized(storageArea,focusKey,async()=>{
+        const current=readFocus(await storageArea.get(focusKey));
+        if((current?.id??null)!==expectedId)throw new Error('Focus changed in another tab. Try again.');
+        const next=nextFocus(current,action,nowMs,newId('focus'));
+        if(next)await storageArea.set({[focusKey]:next});
+        else await storageArea.remove(focusKey);
+        return next;
+      });
+    },
     async setLanguage(language){if(!validLanguage(language))throw new Error('Unsupported language.');await storageArea.set({[`${prefix}language`]:language});},
     async rememberAppearance(){await storageArea.set({[appearanceAccountKey(hostname)]:String(userId)});},
     async setTheme(value){if(!validTheme(value))throw new Error('Choose a valid theme and six-digit hex colors.');await storageArea.set({[`${prefix}theme:v1`]:normalizeTheme(value),[appearanceAccountKey(hostname)]:String(userId)});},
@@ -132,7 +146,7 @@ export function createPlannerStore(storageArea, hostname, userId) {
 }
 
 export const validPlanId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(id);
-export const validItemKey=key=>typeof key==='string'&&/^(assignment|event):[A-Za-z0-9_-]+$/.test(key);
+export {validItemKey};
 export function isPlanRecord(p){
  if(!p||p.schemaVersion!==1||!validPlanId(p.id)||typeof p.name!=='string'||!p.name.trim()||p.name.length>120||!Number.isInteger(p.revision)||p.revision<0||!validInstant(p.createdAt)||!validInstant(p.updatedAt)||!validDay(p.range?.startDate)||!validDay(p.range?.endDate)||p.range.endDate<p.range.startDate||typeof p.timeZone!=='string'||validateSchedule(p.schedule).length||!p.tasks||typeof p.tasks!=='object'||Array.isArray(p.tasks)||!Array.isArray(p.segments))return false;
  if(dayCount(p.range.startDate,p.range.endDate)>180)return false;
@@ -140,6 +154,8 @@ export function isPlanRecord(p){
  try {new Intl.DateTimeFormat('en',{timeZone:p.timeZone});}catch{return false;}
  for(const [key,t] of Object.entries(p.tasks))if(!validItemKey(key)||t?.key!==key||!['event','assignment'].includes(t.type)||typeof t.title!=='string'||!validMinutes(t.estimateMinutes)||!Array.isArray(t.contextCodes)||!Array.isArray(t.contexts)||typeof t.singleSession!=='boolean')return false;
  for(const t of Object.values(p.tasks))if(t.allowSplitting!=null&&typeof t.allowSplitting!=='boolean')return false;
- const ids=new Set();for(const s of p.segments){if(!s||!validPlanId(s.id)||ids.has(s.id)||!p.tasks[s.itemKey]||!validInstant(s.startAt)||!validInstant(s.endAt)||Date.parse(s.endAt)<=Date.parse(s.startAt)||typeof s.locked!=='boolean'||!Number.isFinite(s.order))return false;ids.add(s.id);}
+ const ids=new Set();for(const s of p.segments){if(!s||!validPlanId(s.id)||ids.has(s.id)||!p.tasks[s.itemKey]||!validInstant(s.startAt)||!validInstant(s.endAt)||Date.parse(s.endAt)<=Date.parse(s.startAt)||typeof s.locked!=='boolean'||!Number.isFinite(s.order))return false;
+  if(Object.hasOwn(s,'loggedAt')&&(!hasValidLog(s)||p.tasks[s.itemKey].type!=='assignment'))return false;
+  ids.add(s.id);}
  return true;
 }

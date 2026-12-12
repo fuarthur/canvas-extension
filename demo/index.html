@@ -3,37 +3,40 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Canvas study planner · interactive demo</title>
+  <title>Canvas Planning Calendar | Local demo</title>
   <link rel="stylesheet" href="./demo.css">
   <script type="module" src="./demo.js"></script>
 </head>
 <body>
   <header id="demo-toolbar">
     <div class="demo-bar">
-      <div class="demo-brand">
-        <h1>Canvas study planner</h1>
-        <span class="demo-badge">Demo · fictional data</span>
-      </div>
-      <div class="demo-controls">
-        <label class="scenario-label">
-          <span>Scenario</span>
-          <select id="scenario">
-            <option value="standard">A manageable study week</option>
-            <option value="capacity">Too much work, too little time</option>
-          </select>
-        </label>
-        <div class="demo-actions" role="group" aria-label="Demo controls">
-          <button id="open" type="button">Open planner</button>
-          <button id="reset" type="button">Reset demo</button>
-          <button id="change-deadline" type="button">Simulate deadline change</button>
-          <button id="fail" type="button">Fail next save</button>
+      <h1><b data-zh="演示">Demo</b> <span data-zh="虚构数据">Fictional data</span></h1>
+      <select id="scenario" aria-label="Scenario" data-label-zh="演示场景">
+        <option value="standard" data-zh="从容安排一周">A manageable study week</option>
+        <option value="capacity" data-zh="任务过多，时间不足">Too much work, too little time</option>
+      </select>
+      <span class="demo-clock">Nov 5, 2026 at 08:00 in Chicago</span>
+      <button type="button" id="demo-language" lang="zh-CN" disabled>中文</button>
+      <details class="demo-actions">
+        <summary data-zh="演示工具">Demo tools</summary>
+        <div role="group" aria-label="Demo controls" data-label-zh="演示选项">
+          <label class="demo-time"><span data-zh="芝加哥时间">Chicago time</span>
+            <select id="demo-hour">
+              <option value="8">08:00</option>
+              <option value="10">10:00</option>
+              <option value="13">13:00</option>
+              <option value="18">18:00</option>
+              <option value="21">21:00</option>
+            </select>
+          </label>
+          <button id="open" data-zh="打开规划" type="button">Open planner</button>
+          <button id="change-deadline" data-zh="模拟截止时间变更" type="button">Simulate deadline change</button>
+          <button id="fail" data-zh="模拟下次保存失败" type="button">Fail next save</button>
+          <button id="reset" data-zh="重置演示" type="button">Reset demo</button>
         </div>
-      </div>
+      </details>
     </div>
-    <div class="demo-meta">
-      <p id="demo-status" role="status" aria-live="polite">Loading fictional tasks…</p>
-      <span class="demo-clock">Fixed clock: Nov 5, 2026, 08:00 · America/Chicago</span>
-    </div>
+    <p id="demo-status" role="status" aria-live="polite">Loading fictional tasks…</p>
   </header>
   <main id="demo-stage"></main>
 </body>

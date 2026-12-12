@@ -1,10 +1,11 @@
-import { ui, formatMinutes } from "./ui.js";
-import { intlLocale, translate } from "./i18n.js";
+import { ui, formatMinutes, courseColor } from "./ui.js";
+import { intlLocale, setLabel, translate } from "./i18n.js";
 import { validDay } from "./dates.js";
 import { resolveEstimate } from "./estimates.js";
-import { taskList, taskGroup, taskDate, isHistoricalTask, isOverdueTask, isTaskComplete, historyCutoff, targetInstant, validateTaskPreferences, defaultTaskPreferences } from "./tasks.js";
+import { taskOverview, taskGroup, taskDate, isHistoricalTask, isOverdueTask, isTaskComplete, targetInstant, validateTaskPreferences, defaultTaskPreferences } from "./tasks.js";
+const batchSize = 60;
 function createTasksController(options) {
-  const { document } = options, { el, button, input, field, select, icon } = ui(document);
+  const { document } = options, { el, button, contentButton, input, field, select, icon } = ui(document);
   const root = el("section", "task-agenda");
   let data = options, preferences = validateTaskPreferences(options.state.taskPreferences), busy = false, destroyed = false, notice = "", noticeKind = "error", undo = null;
   let estimate = 60, finishDay = "", finishTime = "", rangeStart = options.loadedRange?.startDate || "", rangeEnd = options.loadedRange?.endDate || "";
@@ -13,10 +14,15 @@ function createTasksController(options) {
   const selected = new Set();
   const now = () => typeof options.now === "function" ? options.now() : options.now ?? new Date();
   const facts = () => ({ now: now(), timeZone: options.timeZone });
-  const rows = () => taskList(data.items, data.state, preferences, facts());
+  let limit = batchSize;
+  let locale, formatter;
   const formatDate = (value) => {
     if (!value || !Number.isFinite(Date.parse(value))) return "\u2014";
-    return new Intl.DateTimeFormat(intlLocale(document), { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: options.timeZone }).format(new Date(value));
+    if (locale !== intlLocale(document)) {
+      locale = intlLocale(document);
+      formatter = new Intl.DateTimeFormat(locale, {month:"short",day:"numeric",year:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:'h23',timeZone:options.timeZone});
+    }
+    return formatter.format(new Date(value));
   };
   function setNotice(message, kind = "error") {
     notice = message;
@@ -32,6 +38,7 @@ function createTasksController(options) {
   function filter(patch) {
     if (busy) return;
     preferences = { ...preferences, ...patch };
+    limit = batchSize;
     selected.clear();
     setNotice("");
     savePreferences();
@@ -132,9 +139,9 @@ function createTasksController(options) {
     count.dataset.selectionCount = "";
     const actions = el("div", "view-tools");
     actions.append(
-      button("Complete selected tasks", () => apply({ completed: true }), "control primary", "Mark as complete"),
-      button("Edit selected estimates", () => toggleBulkEditor("estimate"), "text-button", "Edit effort"),
-      button("Edit selected planned finish", () => toggleBulkEditor("target"), "text-button", "Set planned finish")
+      contentButton("Complete selected tasks", () => apply({ completed: true }), "control primary", "Mark as complete"),
+      contentButton("Edit selected estimates", () => toggleBulkEditor("estimate"), "text-button", "Edit effort"),
+      contentButton("Edit selected planned finish", () => toggleBulkEditor("target"), "text-button", "Set planned finish")
     );
     for (const [id, editor] of [["Edit selected estimates", "estimate"], ["Edit selected planned finish", "target"]]) {
       const node = actions.querySelector(`[data-control-id="${id}"]`);
@@ -143,8 +150,8 @@ function createTasksController(options) {
     const secondary = el("details", "bulk-more-actions");
     secondary.append(
       el("summary", "", "More actions"),
-      button("Reopen selected tasks", () => apply({ completed: false }), "text-button", "Reopen"),
-      button("Clear task selection", () => {
+      contentButton("Reopen selected tasks", () => apply({ completed: false }), "text-button", "Reopen"),
+      contentButton("Clear task selection", () => {
         selected.clear();
         draw();
       }, "text-button", "Clear selection")
@@ -162,10 +169,10 @@ function createTasksController(options) {
       estimate = Number(minutes.value);
     });
     const effort = el("div", "view-tools task-bulk-editor");
-    effort.append(field("Estimated effort (minutes)", minutes), button("Set selected estimates", () => {
+    effort.append(field("Estimated effort (minutes)", minutes), contentButton("Set selected estimates", () => {
       estimate = Number(minutes.value);
       return apply({ estimate });
-    }, "control", "Set effort"), button("Reset selected estimates", () => apply({ estimate: null }), "text-button", "Use rule / default"));
+    }, "control", "Set effort"), contentButton("Reset selected estimates", () => apply({ estimate: null }), "text-button", "Use rule / default"));
     const date = input("Bulk finish date", finishDay, "date", (value) => {
       finishDay = value;
     }), time = input("Bulk finish time", finishTime, "time", (value) => {
@@ -178,7 +185,7 @@ function createTasksController(options) {
       finishTime = time.value;
     });
     const target = el("div", "view-tools task-bulk-editor");
-    target.append(field("Planned finish date", date), field("Finish time (optional)", time), button("Set selected planned finish", () => {
+    target.append(field("Planned finish date", date), field("Finish time (optional)", time), contentButton("Set selected planned finish", () => {
       finishDay = date.value;
       finishTime = time.value;
       const value = { day: finishDay, time: finishTime || null };
@@ -188,7 +195,7 @@ function createTasksController(options) {
         return;
       }
       return apply({ target: value });
-    }, "control", "Set planned finish"), button("Clear selected planned finish", () => apply({ target: null }), "text-button", "Clear planned finish"));
+    }, "control", "Save planned finish"), contentButton("Clear selected planned finish", () => apply({ target: null }), "text-button", "Clear planned finish"));
     if (bulkEditor === "estimate") tools.append(effort);
     if (bulkEditor === "target") tools.append(target, el("p", "hint", "Planned finish is your personal target; it does not change the Canvas deadline or schedule work blocks."));
     return tools;
@@ -204,14 +211,20 @@ function createTasksController(options) {
     const oldRange = root.querySelector(".task-range");
     if (oldRange) rangeOpen = oldRange.open;
     root.replaceChildren();
-    root.append(el("h2", "visually-hidden", "Task list"));
+    const basis = facts();
+    const {rows:visible,counts,history,cutoff} = taskOverview(data.items,data.state,preferences,basis);
+    const heading = el('div','task-topbar');
+    heading.append(el('h2','','Task list'));
     const shortcuts = el("div", "task-presets");
     for (const [preset, label, text] of [["all", "All tasks", "All"], ["overdue", "Overdue H/W", "Overdue"], ["today", "Today tasks", "Today"], ["week", "Next 7 days", "Next 7 days"], ["completed", "Completed tasks", "Completed"]]) {
-      const node = button(label, () => filter({ preset, status: preset === "completed" ? "completed" : "remaining" }), "control", text);
+      const node = contentButton(label, () => filter({ preset, status: preset === "completed" ? "completed" : "remaining" }), "control", text);
       node.setAttribute("aria-pressed", String(preferences.preset === preset));
+      node.append(el('span','preset-count',String(counts[preset]),true));
+      node.dataset.preset = preset;
       shortcuts.append(node);
     }
-    root.append(shortcuts);
+    heading.append(shortcuts);
+    root.append(heading);
     const filters = el("div", "task-filters");
     const query = input("Search all tasks", preferences.query, "search");
     query.placeholder=translate(document,'Search by title…');
@@ -221,6 +234,7 @@ function createTasksController(options) {
     const advanced = el("details", "task-more-filters");
     advanced.open = moreFiltersOpen;
     const advancedHeading = el("summary", "", "More filters");
+    advancedHeading.prepend(icon('sliders'));
     advancedHeading.dataset.controlId = "More task filters";
     advanced.append(advancedHeading);
     const advancedFields = el("div", "advanced-filter-fields");
@@ -229,7 +243,7 @@ function createTasksController(options) {
       field("Completion", select("Tasks completion", [["remaining", "Remaining"], ["all", "All statuses"], ["completed", "Completed"]], preferences.status, (value) => filter({ status: value, preset: preferences.preset === "completed" ? "all" : preferences.preset }))),
       field("Sort", select("Tasks sort", [["dueAsc", "Deadline: nearest first"], ["dueDesc", "Deadline: latest first"], ["estimateAsc", "Estimate: shortest first"], ["estimateDesc", "Estimate: longest first"], ["targetAsc", "Planned finish: earliest first"], ["targetDesc", "Planned finish: latest first"], ["titleAsc", "Title: A\u2013Z"], ["titleDesc", "Title: Z\u2013A"]], preferences.sort, (value) => filter({ sort: value }))),
       field("Grouping", select("Tasks grouping", [["none", "No grouping"], ["date", "By date"], ["course", "By course"], ["type", "By type"]], preferences.group, (value) => filter({ group: value }))),
-      button("Reset task filters", () => filter(defaultTaskPreferences()), "text-button", "Reset filters")
+      contentButton("Reset task filters", () => filter(defaultTaskPreferences()), "text-button", "Reset filters")
     );
     advanced.append(advancedFields);
     filters.append(advanced);
@@ -237,16 +251,15 @@ function createTasksController(options) {
     for (const [key, id] of [["type", "Tasks type"], ["status", "Tasks completion"], ["sort", "Tasks sort"], ["group", "Tasks grouping"]]) {
       if (preferences[key] !== defaultTaskPreferences()[key]) {
         const chosen = advancedFields.querySelector(`[data-control-id="${id}"]`).selectedOptions[0];
-        filterSummary.append(button(`Reset ${id}`,()=>filter({[key]:defaultTaskPreferences()[key],...(key==='status'&&preferences.preset==='completed'?{preset:'all'}:{})}),'filter-chip',`${chosen.textContent} ×`));
+        filterSummary.append(contentButton(`Reset ${id}`,()=>filter({[key]:defaultTaskPreferences()[key],...(key==='status'&&preferences.preset==='completed'?{preset:'all'}:{})}),'filter-chip',`${chosen.textContent} ×`));
       }
     }
-    if (preferences.showHistory) filterSummary.append(button("Reset history filter", () => filter({ showHistory: false }), "filter-chip", "History included ×"));
+    if (preferences.showHistory) filterSummary.append(contentButton("Reset history filter", () => filter({ showHistory: false }), "filter-chip", "History included ×"));
     root.append(filters, filterSummary);
-    const history = data.items.filter((i) => isHistoricalTask(i, data.state, facts())).length, cutoff = historyCutoff(data.state.settings?.historyFilter, now(), options.timeZone);
     const scope=el('div','task-scope');
     if (cutoff && (history || preferences.showHistory)) {
       const line = el("div", "task-history");
-      line.append(el("span", "hint", `${history} historical tasks \xB7 before ${cutoff}`), button(preferences.showHistory ? "Hide historical tasks" : "Show historical tasks", () => filter({ showHistory: !preferences.showHistory }), "text-button", preferences.showHistory ? "Hide history" : "View history"));
+      line.append(el("span", "hint", `${history} historical tasks \xB7 before ${cutoff}`), contentButton(preferences.showHistory ? "Hide historical tasks" : "Show historical tasks", () => filter({ showHistory: !preferences.showHistory }), "text-button", preferences.showHistory ? "Hide history" : "View history"));
       scope.append(line);
     }
     if (data.loadedRange) {
@@ -258,7 +271,7 @@ function createTasksController(options) {
       }, { live: true }), end = input("Tasks range end", rangeEnd || data.loadedRange.endDate, "date", (value) => {
         rangeEnd = value;
       }, { live: true });
-      range.append(field("Start date", start), field("End date", end), button("Load task date range", () => {
+      range.append(field("Start date", start), field("End date", end), contentButton("Load task date range", () => {
         rangeStart = start.value;
         rangeEnd = end.value;
         return loadRange();
@@ -271,7 +284,7 @@ function createTasksController(options) {
       scope.append(range);
     }
     advanced.append(scope);
-    const visible = rows(), keys = new Set(visible.map((i) => i.key));
+    const keys = new Set(visible.map((i) => i.key));
     for (const key of selected) if (!keys.has(key)) selected.delete(key);
     const selectAll = input("Select all filtered tasks", "", "checkbox");
     selectAll.checked = visible.length > 0 && selected.size === visible.length;
@@ -282,29 +295,49 @@ function createTasksController(options) {
       if (selectAll.checked) for (const item of visible) selected.add(item.key);
       draw();
     });
-    const listTools=el('div','task-list-tools');listTools.append(field("Select all", selectAll), el("span", "hint", `${visible.length} tasks`));root.append(listTools);
+    const listTools = el('div','task-list-tools');
+    const estimate = item => resolveEstimate(item,data.state).minutes;
+    const total = visible.reduce((sum,item) => sum + estimate(item),0);
+    const count = visible.length === 1 ? '1 task' : `${visible.length} tasks`;
+    const results = el('div','task-match-info');
+    results.setAttribute('role','status');
+    results.append(el('span','',count),el('span','',formatMinutes(total)));
+    listTools.append(field(visible.length > limit ? {key:'Select all {count} results',values:{count:visible.length}} : 'Select all',selectAll),results);
+    root.append(listTools);
     if (selected.size) root.append(bulkTools(visible));
+    const feedback = el('div','task-feedback');
     if (notice) {
       const message = el("p", noticeKind === "success" ? "success" : "notice", notice);
       message.setAttribute("role", "status");
-      root.append(message);
+      feedback.append(message);
     }
-    if (undo) root.append(button("Undo task changes", undoChanges, "text-button", "Undo"));
+    if (undo) feedback.append(button("Undo task changes", undoChanges, "text-button", "Undo"));
+    if (feedback.childElementCount) root.append(feedback);
     const groups = new Map();
     for (const item of visible) {
-      const heading = taskGroup({ ...item, completed: isTaskComplete(item, data.state) }, preferences.group, facts());
+      const heading = taskGroup({ ...item, completed: isTaskComplete(item, data.state) }, preferences.group, basis);
       if (!groups.has(heading)) groups.set(heading, []);
       groups.get(heading).push(item);
     }
+    let shown = 0;
     for (const [heading, items] of groups) {
+      if (shown >= limit) break;
       const group = el("section", "task-group");
       if (preferences.group === "date" && heading === "Overdue") group.classList.add("overdue-group");
       group.dataset.taskGroup = heading;
-      if (heading) group.append(el("h3", "", heading, preferences.group === "course" && heading !== "Personal"));
+      if (heading) {
+        const groupHeader = el('div','task-group-header');
+        groupHeader.append(el("h3", "", heading, preferences.group === "course" && heading !== "Personal"),
+          el('span','',formatMinutes(items.reduce((sum,item) => sum + estimate(item),0))));
+        group.append(groupHeader);
+      }
       for (const item of items) {
+        if (shown >= limit) break;
+        shown++;
         const complete = isTaskComplete(item, data.state), row = el("div", `agenda-row${complete ? " completed" : ""}${selected.has(item.key) ? " selected" : ""}`);
         row.dataset.taskRow = item.key;
         const checkbox = input(`Select task ${item.key}`, "", "checkbox");
+        setLabel(checkbox, {key:'Select task {id}',values:{id:item.title}});
         checkbox.dataset.taskSelect = item.key;
         checkbox.checked = selected.has(item.key);
         checkbox.addEventListener("change", () => {
@@ -313,13 +346,14 @@ function createTasksController(options) {
           draw();
         });
         const title = el("div", "agenda-title");
+        title.style.setProperty('--course-color',courseColor(item.contextCodes?.[0]));
         title.append(button(`Open ${item.title}`, () => options.onOpenItem?.(item.key), "task-title", item.title), el("p", "hint", item.contexts?.join(" \xB7 "), true));
         const meta = el("div", "agenda-meta");
         const deadline = el("div", "agenda-deadline");
         const date = el("time", "", formatDate(taskDate(item)), true);
         if (taskDate(item)) date.dateTime = taskDate(item);
         deadline.append(el("span", "", item.type === "assignment" ? "Due" : "Starts"), date);
-        meta.append(deadline, el("span", "agenda-effort", formatMinutes(resolveEstimate(item, data.state).minutes)));
+        meta.append(deadline, el("span", "agenda-effort", formatMinutes(estimate(item))));
         const target = data.state.targets?.[item.key];
         if (target) {
           const targetAt = targetInstant(target, options.timeZone);
@@ -329,8 +363,8 @@ function createTasksController(options) {
         const status = el("div", "agenda-status");
         if (item.canvasCompleted) status.append(el("span", "hint", "Completed in Canvas"));
         else if (complete) status.append(el("span", "hint", "Completed"));
-        else if (isOverdueTask(item, data.state, now()) && !(preferences.group === "date" && heading === "Overdue")) status.append(el("span", "urgency-tag red", "Overdue"));
-        if (isHistoricalTask(item, data.state, facts())) status.append(el("span", "hint", "Historical task"));
+        else if (isOverdueTask(item, data.state, basis.now) && !(preferences.group === "date" && heading === "Overdue")) status.append(el("span", "urgency-tag red", "Overdue"));
+        if (isHistoricalTask(item, data.state, basis)) status.append(el("span", "hint", "Historical task"));
         if(!item.canvasCompleted && !selected.size){
           const label=`${complete?'Reopen':'Complete'} ${item.title}`;
           const quick=button(label,()=>apply({completed:!complete},[item.key]),'quick-complete','');
@@ -342,8 +376,16 @@ function createTasksController(options) {
       }
       root.append(group);
     }
+    if (shown < visible.length) {
+      const label = {key:'Show more · {shown} of {total}', values:{shown,total:visible.length}};
+      root.append(contentButton('Show more tasks', () => {
+        limit += batchSize;
+        draw();
+        root.querySelectorAll('.agenda-title button')[shown]?.focus();
+      },'control show-more-tasks',label));
+    }
     if (!visible.length) {
-      const empty=el('div','empty-state');empty.append(el('p','','No tasks match your filters.'),button('Reset task filters',()=>filter(defaultTaskPreferences()),'control','Reset filters'));root.append(empty);
+      const empty=el('div','empty-state');empty.append(el('p','','No tasks match your filters.'),contentButton('Reset task filters',()=>filter(defaultTaskPreferences()),'control','Reset filters'));root.append(empty);
     }
     if (busy) {
       root.setAttribute("aria-busy", "true");
@@ -367,6 +409,7 @@ function createTasksController(options) {
     reconcileCourse();
     if (render) draw();
   }, showPreset(preset) {
+    limit = batchSize;
     preferences = { ...defaultTaskPreferences(), sort: preferences.sort, group: preferences.group, preset, status: preset === "completed" ? "completed" : "remaining" };
     selected.clear();
     savePreferences();

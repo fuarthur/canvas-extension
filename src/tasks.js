@@ -1,6 +1,7 @@
 import {dateKey,addDays,validDay,zonedDateTime} from './dates.js';
 import {resolveEstimate} from './estimates.js';
 
+export const validItemKey=key=>typeof key==='string'&&/^(assignment|event):[A-Za-z0-9_-]+$/.test(key);
 export const defaultHistoryFilter=()=>({mode:'semester',months:4});
 export const validHistoryFilter=value=>value&&['semester','months','off'].includes(value.mode)&&Number.isInteger(value.months)&&value.months>=1&&value.months<=24;
 export const defaultTaskPreferences=()=>({preset:'all',status:'remaining',course:'all',type:'all',sort:'dueAsc',group:'date',query:'',showHistory:false});
@@ -22,34 +23,75 @@ export function historyCutoff(filter=defaultHistoryFilter(),now=new Date(),timeZ
  const last=new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+1,0)).getUTCDate();
  first.setUTCDate(Math.min(date,last));return first.toISOString().slice(0,10);
 }
+function isPastCutoff(item, cutoff, now, date) {
+  return Boolean(item.type === 'assignment' && cutoff && Date.parse(item.dueAt) < new Date(now).getTime() && date < cutoff);
+}
 export function isHistoricalTask(item,state={},options={}){
  if(item.type!=='assignment'||!item.dueAt)return false;
  const now=options.now??new Date();const cutoff=historyCutoff(state.settings?.historyFilter,now,options.timeZone);
- return Boolean(cutoff&&Date.parse(item.dueAt)<new Date(now).getTime()&&dateKey(item.dueAt,options.timeZone)<cutoff);
+ return isPastCutoff(item,cutoff,now,dateKey(item.dueAt,options.timeZone));
 }
 export const isTaskComplete=(item,state={})=>Boolean(item.completed||state.completed?.[item.key]);
 export const isOverdueTask=(item,state={},now=new Date())=>item.type==='assignment'&&!isTaskComplete(item,state)&&Date.parse(item.dueAt)<new Date(now).getTime();
 export function validTarget(value){return Boolean(value&&validDay(value.day)&&(value.time==null||/^([01]\d|2[0-3]):[0-5]\d$/.test(value.time)));}
 export function targetInstant(value,timeZone){return validTarget(value)?zonedDateTime(value.day,value.time||'23:59',timeZone||Intl.DateTimeFormat().resolvedOptions().timeZone):null;}
 export const taskDate=item=>item.type==='assignment'?item.dueAt:item.fixedStartAt||item.startAt;
-export function taskList(items,state,preferences={},options={}){
- const p=validateTaskPreferences(preferences),today=dateKey(options.now??new Date(),options.timeZone);
- const rows=[...new Map(items.map(i=>[i.key,i])).values()].filter(item=>{
-  const complete=isTaskComplete(item,state),day=dateKey(taskDate(item),options.timeZone)||item.endDay;
-  if(!p.showHistory&&isHistoricalTask(item,state,options))return false;
-  if(p.preset==='completed'?!complete:p.status==='remaining'?complete:p.status==='completed'?!complete:false)return false;
-  if(p.preset==='overdue'&&!isOverdueTask(item,state,options.now))return false;
-  if(p.preset==='today'&&day!==today)return false;
-  if(p.preset==='week'&&(day<today||day>addDays(today,6)))return false;
-  return (p.course==='all'||item.contextCodes?.includes(p.course))&&(p.type==='all'||item.type===p.type)&&item.title.toLocaleLowerCase().includes(p.query.trim().toLocaleLowerCase());
- });
- const order=p.sort.endsWith('Desc')?-1:1;
- const value=item=>p.sort.startsWith('estimate')?resolveEstimate(item,state).minutes:p.sort.startsWith('target')?Date.parse(targetInstant(state.targets?.[item.key],options.timeZone)):Date.parse(taskDate(item));
- return rows.sort((a,b)=>{
-  if(p.sort.startsWith('title'))return order*a.title.localeCompare(b.title)||a.key.localeCompare(b.key);
-  const av=value(a),bv=value(b);if(!Number.isFinite(av)||!Number.isFinite(bv))return Number(!Number.isFinite(av))-Number(!Number.isFinite(bv))||a.title.localeCompare(b.title);
-  return (av-bv)*order||a.title.localeCompare(b.title)||a.key.localeCompare(b.key);
- });
+export function taskOverview(items, state, preferences = {}, options = {}) {
+  const prefs = validateTaskPreferences(preferences);
+  const {now = new Date(), timeZone} = options;
+  const today = dateKey(now,timeZone);
+  const weekEnd = addDays(today,6);
+  const cutoff = historyCutoff(state.settings?.historyFilter,now,timeZone);
+  const query = prefs.query.trim().toLocaleLowerCase();
+  const counts = {all:0, overdue:0, today:0, week:0, completed:0};
+  let history = 0;
+  const rows = [];
+  for (const item of new Map(items.map(item => [item.key,item])).values()) {
+    const date = dateKey(taskDate(item),timeZone) || item.endDay;
+    if (isPastCutoff(item,cutoff,now,date)) {
+      history++;
+      if (!prefs.showHistory) continue;
+    }
+    if (prefs.course !== 'all' && !item.contextCodes?.includes(prefs.course)) continue;
+    if (prefs.type !== 'all' && item.type !== prefs.type) continue;
+    if (query && !item.title.toLocaleLowerCase().includes(query)) continue;
+    const complete = isTaskComplete(item,state);
+    const matches = {
+      all:true, completed:complete, overdue:isOverdueTask(item,state,now),
+      today:date === today, week:date >= today && date <= weekEnd
+    };
+    if (complete) counts.completed++;
+    else {
+      counts.all++;
+      if (matches.overdue) counts.overdue++;
+      if (matches.today) counts.today++;
+      if (matches.week) counts.week++;
+    }
+    if (!matches[prefs.preset]) continue;
+    if (prefs.preset !== 'completed' && prefs.status !== 'all' && (prefs.status === 'completed') !== complete) continue;
+    rows.push(item);
+  }
+  const order = prefs.sort.endsWith('Desc') ? -1 : 1;
+  const byTitle = (a,b) => a.title.localeCompare(b.title) || a.key.localeCompare(b.key);
+  if (prefs.sort === 'titleAsc') rows.sort(byTitle);
+  else {
+    const value = item => {
+      if (prefs.sort.startsWith('estimate')) return resolveEstimate(item,state).minutes;
+      if (prefs.sort.startsWith('target')) return Date.parse(targetInstant(state.targets?.[item.key],timeZone));
+      return Date.parse(taskDate(item));
+    };
+    const values = new Map(rows.map(item => [item.key,value(item)]));
+    rows.sort((a,b) => {
+      const av = values.get(a.key), bv = values.get(b.key);
+      if (!Number.isFinite(av) || !Number.isFinite(bv)) return Number(!Number.isFinite(av))-Number(!Number.isFinite(bv)) || byTitle(a,b);
+      return (av-bv)*order || byTitle(a,b);
+    });
+  }
+  return {rows, counts, history, cutoff};
+}
+
+export function taskList(items,state,preferences,options) {
+  return taskOverview(items,state,preferences,options).rows;
 }
 export function taskGroup(item,group,{now=new Date(),timeZone}={}){
  if(group==='none')return '';

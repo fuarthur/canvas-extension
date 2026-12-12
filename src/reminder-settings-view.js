@@ -7,7 +7,7 @@ const errorMessages={CONTEXT:'Reminder status is unavailable. Reload this Canvas
 export function createReminderSettingsEditor({document,value,client,onChange}={}){
  const {el,input,field,select,button,disclosure,help}=ui(document);
  let draft=normalizeReminderSettings(value),busy=false,testing=false,disposed=false,statusVersion=0,recoverConfiguration=false;
- const element=disclosure('Deadline reminders','reminder-settings settings-section','Off'),rows=el('div','reminder-rounds');
+ const element=disclosure('Deadline reminders','reminder-settings settings-section','Off','bell'),rows=el('div','reminder-rounds');
  const configuration=el('div','reminder-configuration');
  const summaryValue=element.querySelector('.disclosure-value');let runtimeWarning='';
  const enabled=input('Enable deadline reminders','','checkbox');enabled.checked=draft.enabled;

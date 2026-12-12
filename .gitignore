@@ -4,6 +4,8 @@ node_modules/
 test-results/
 playwright-report/
 dist/
+/artifacts/
+/docs/planning-decisions.tsv
 .DS_Store
 planning-*-verified.png
 planning-*.jpg

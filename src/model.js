@@ -71,16 +71,25 @@ function makeAssignment(record, names, state, timeZone, userId) {
   };
 }
 
-export function snapshotImportWarnings(snapshot) {
+export function snapshotImportStatus(snapshot) {
   const warnings = new Set();
+  let invalidTime = false;
   for (const record of snapshot.assignments) {
     const dueAt = record.assignment ? record.assignment.due_at : record.end_at;
-    if (!validInstant(dueAt)) warnings.add(`${record.title || record.assignment?.name || 'Untitled assignment'}: no valid deadline was imported from this source. This task cannot be scheduled; check its Canvas deadline.`);
+    if (validInstant(dueAt)) continue;
+    if (dueAt != null) invalidTime = true;
+    warnings.add(`${record.title || record.assignment?.name || 'Untitled assignment'}: no valid deadline was imported from this source. This task cannot be scheduled; check its Canvas deadline.`);
   }
   for (const record of snapshot.events) {
-    if (!validInstant(record.start_at) || !validInstant(record.end_at)) warnings.add(`${record.title || 'Untitled event'}: the full event time could not be verified. Check both Canvas dates before planning.`);
+    if (validInstant(record.start_at) && validInstant(record.end_at)) continue;
+    invalidTime = true;
+    warnings.add(`${record.title || 'Untitled event'}: the full event time could not be verified. Check both Canvas dates before planning.`);
   }
-  return [...warnings];
+  return {warnings:[...warnings], invalidTime};
+}
+
+export function snapshotImportWarnings(snapshot) {
+  return snapshotImportStatus(snapshot).warnings;
 }
 
 export function normalizeItems(snapshot, userState = { starts: {}, completed: {} }) {

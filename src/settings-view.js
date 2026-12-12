@@ -75,7 +75,7 @@ function renderPlanningSettings({ document, state, contexts, onSave, reminderCli
   panel.append(reminders.element);
   panel.refreshReminderStatus=reminders.refreshStatus;
   panel.dispose=reminders.dispose;
-  const nativeCalendar = disclosure('Canvas calendar completion', 'native-calendar-settings settings-section', draft.nativeCalendarCompletion ? 'On' : 'Off');
+  const nativeCalendar = disclosure('Canvas calendar completion', 'native-calendar-settings settings-section', draft.nativeCalendarCompletion ? 'On' : 'Off','check');
   const nativeCompletion = input("Show extension completion on Canvas calendar", "", "checkbox");
   nativeCompletion.checked = draft.nativeCalendarCompletion === true;
   nativeCompletion.addEventListener("change", () => {
@@ -85,7 +85,7 @@ function renderPlanningSettings({ document, state, contexts, onSave, reminderCli
   nativeCalendar.append(field("Show extension completion on Canvas calendar", nativeCompletion), help("Show a dashed strike-through and ✓ P badge for tasks completed in this extension, even when Planning is closed. Canvas completion keeps its original mark."));
   panel.append(nativeCalendar);
   draft.calendarLoading=normalizeCalendarLoading(draft.calendarLoading);
-  const loading=disclosure('Calendar loading range','calendar-loading-settings settings-section','');
+  const loading=disclosure('Calendar loading range','calendar-loading-settings settings-section','','planner');
   const rangePreview=el('p','hint');rangePreview.dataset.loadingRangePreview='';
   const inputs=[];
   let recoverLoading=false;
@@ -130,7 +130,7 @@ function renderPlanningSettings({ document, state, contexts, onSave, reminderCli
   notice.setAttribute("role", "status");
   notice.setAttribute("aria-live", "polite");
   draft.historyFilter ||= defaultHistoryFilter();
-  const history = disclosure('Historical homework', 'history-settings settings-section','');
+  const history = disclosure('Historical homework', 'history-settings settings-section','','history');
   const months = input("Ignore overdue older than months", draft.historyFilter.months, "number", (value) => {
     draft.historyFilter.months = value;
   });
@@ -144,7 +144,7 @@ function renderPlanningSettings({ document, state, contexts, onSave, reminderCli
   })), field("Months", months));
   history.append(help("Hide expired homework before the current semester: January\u2013May, June\u2013July, or August\u2013December. You can view hidden tasks in the task list."));
   panel.append(history);
-  const defaults = disclosure('Estimates & pressure','estimate-default-settings settings-section','');
+  const defaults = disclosure('Estimates & pressure','estimate-default-settings settings-section','','clock');
   const top = el("div", "form-grid");
   for (const [label, key] of [["Default estimate minutes", "defaultMinutes"], ["Yellow pressure starts at", "yellowFrom"], ["Red pressure starts at", "redFrom"]]) top.append(field(label, input(label, draft[key], "number", (v) => {
     draft[key] = v;
@@ -152,7 +152,7 @@ function renderPlanningSettings({ document, state, contexts, onSave, reminderCli
   })));
   defaults.append(top,help("Manual estimates override the first matching enabled rule, then the default. Saved plans keep their own estimates."));
   panel.append(defaults);
-  const rulesSection = disclosure('Estimate rules','estimate-rules-settings settings-section','');
+  const rulesSection = disclosure('Estimate rules','estimate-rules-settings settings-section','','sliders');
   panel.append(rulesSection);
   const rules = el("div");
   const preview = el("div", "estimate-preview");
@@ -223,7 +223,7 @@ function renderPlanningSettings({ document, state, contexts, onSave, reminderCli
     previewContext = v;
     drawPreview();
   })), preview);
-  const schedules = disclosure('Defaults for new plans','schedule-settings settings-section','');
+  const schedules = disclosure('Defaults for new plans','schedule-settings settings-section','','settings');
   const threshold=input("Do not split tasks at or below (minutes)",draft.nonSplitThresholdMinutes,"number",v=>{draft.nonSplitThresholdMinutes=v;});
   threshold.min="1";threshold.max="1440";threshold.step="1";
   schedules.append(field("Default plan days", input("Default plan days", draft.schedule.horizonDays, "number", (v) => {
@@ -270,7 +270,7 @@ function renderPlanningSettings({ document, state, contexts, onSave, reminderCli
       save.disabled = false;
       reminders.setBusy(false);
     }
-  }, "control primary", 'Save changes');
+  }, "control primary", 'Save');
   const footer=el('div','settings-save-bar');
   const dirtyStatus=el('span','hint','Changes apply when saved');dirtyStatus.dataset.settingsDirty='';
   notice.tabIndex=-1;

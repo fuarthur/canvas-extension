@@ -5,6 +5,7 @@ import {createReminderClient} from './reminder-client.js';
 import { createPlannerStore, loadInitialTheme } from './storage.js';
 import { mountPlanner, mountCalendarEntry, monthFromCalendarHash, nativeCalendarSelection } from './view.js';
 import {mountNativeCalendarCompletion} from './native-calendar.js';
+import {consumePlannerLink} from './launcher.js';
 
 if (location.pathname.startsWith('/calendar')) {
   const host = document.createElement('div');
@@ -26,7 +27,7 @@ if (location.pathname.startsWith('/calendar')) {
   });
   window.addEventListener('pagehide',event=>{if(!event.persisted)destroyNativeCompletion();});
   const planner = mountPlanner({
-    host,
+    host, initialView: 'today', allowFocusAlerts: true,
     loadInitialTheme:()=>loadInitialTheme(chrome.storage.local,location.hostname),
     loadSnapshot: createCanvasLoader({
       storageArea:chrome.storage.local,hostname:location.hostname,
@@ -41,7 +42,10 @@ if (location.pathname.startsWith('/calendar')) {
     initialMonth: monthFromCalendarHash(location.hash, new Date())
   });
   mountCalendarEntry({ document, onOpen: () => planner.show(monthFromCalendarHash(location.hash, new Date())) });
-  chrome.runtime.onMessage.addListener(message => {
-    if (message?.type === 'PLANNER_TOGGLE') planner.toggle(monthFromCalendarHash(location.hash, new Date()));
+  chrome.runtime.onMessage.addListener((message, _sender, respond) => {
+    if (message?.type !== 'PLANNER_TOGGLE') return;
+    respond({handled:true});
+    void planner.toggle(monthFromCalendarHash(location.hash, new Date()));
   });
+  if (consumePlannerLink(window)) void planner.show(monthFromCalendarHash(location.hash, new Date()));
 }

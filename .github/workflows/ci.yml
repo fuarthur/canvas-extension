@@ -15,7 +15,12 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm test
-      - run: npm run test:e2e
+      - run: npm run package
+      - name: Verify the unpacked ZIP and the offline demo in Chromium
+        run: |
+          unzip -q artifacts/Canvas-Planning-Calendar.zip -d "$RUNNER_TEMP/planner"
+          CANVAS_EXTENSION_DIR="$RUNNER_TEMP/planner" npx playwright test
+      - run: node scripts/replay-scheduler.mjs .
       - run: npm run benchmark
       - uses: actions/upload-artifact@v4
         if: failure()

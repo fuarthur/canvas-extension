@@ -1,15 +1,20 @@
+import {renderMonth} from './month-view.js';
+import {createFocusView} from './focus-view.js';
+import {selectTodayPlan} from './today.js';
+import { renderToday } from './today-view.js';
+import { renderNavigation, renderMonthNav } from './navigation.js';
+import { createQuickFind } from './quick-find.js';
 import { createTaskDetailView } from "./task-detail-view.js";
 import { ui } from "./ui.js";
-import { getLanguage, setLanguage, setLabel, setText, translate, intlLocale, localizeTree } from "./i18n.js";
-import { dateKey, monthWeeks, validDay, weekSegments, addDays } from "./dates.js";
-import { normalizeItems, snapshotImportWarnings } from "./model.js";
+import { getLanguage, setLanguage, setLabel, setText, localizeTree } from "./i18n.js";
+import { dateKey, addDays } from "./dates.js";
+import { normalizeItems, snapshotImportStatus } from "./model.js";
 import { styles } from "./styles.js";
 import { applyTheme, defaultTheme } from "./themes.js";
 import { createThemeSettings } from "./theme-settings-view.js";
 import { defaultSettings } from "./planning-settings.js";
-import { resolveEstimate } from "./estimates.js";
-import { workloadSummary, workloadSeries, pressureLevel } from "./workload.js";
-import { renderWorkloadView, renderDayList } from "./workload-view.js";
+import { workloadSummary } from "./workload.js";
+import { renderWorkloadView } from "./workload-view.js";
 import { renderPlanningSettings } from "./settings-view.js";
 import { createPlannerController } from "./planner-view.js";
 import { createTasksController } from "./tasks-view.js";
@@ -58,12 +63,8 @@ function monthInRange(month, range) {
   const required=calendarLoadingRange(month,{mode:'months',pastMonths:0,futureMonths:0});
   return Boolean(range && required.startDate >= range.startDate && required.endDate <= range.endDate);
 }
-function shortContext(name) {
-  const courseCode = String(name || "").match(/\b[A-Z]{2,6}\s*\d{3}\b/);
-  return courseCode ? courseCode[0] : String(name || "Personal").slice(0, 18);
-}
 const emptyPlanningState = (theme) => ({ settings: defaultSettings(), ...(theme ? { theme } : {}), estimates: {}, targets: {}, taskPreferences: defaultTaskPreferences(), allowSplitting: {}, plans: {}, warnings: [] });
-function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, planClientFactory, reminderClientFactory, schedulerClientFactory, subscribeStorage, initialMonth, now = () => new Date() }) {
+function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, planClientFactory, reminderClientFactory, schedulerClientFactory, subscribeStorage, initialMonth, initialView = "calendar", allowFocusAlerts = false, now = () => new Date() }) {
   const document = host.ownerDocument;
   const root = host.shadowRoot || host.attachShadow({ mode: "open" });
   let open = false;
@@ -76,7 +77,13 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
   let localVersion = 0;
   let userState = { starts: {}, completed: {} };
   let planningState = emptyPlanningState();
-  let selectedDay = null;
+  let monthSession = {};
+  let workloadSelection = {};
+  let todaySession = {};
+  let minuteTimer;
+  let items = [];
+  let importStatus = {warnings:[], invalidTime:false};
+  let detailOpener = null;
   let planController = null;
   let tasksController = null;
   let loading = false;
@@ -86,17 +93,38 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
   let selectedKey = null;
   let notice = null;
   let requestId = 0;
-  let activeTab = "calendar";
+  let activeTab = initialView;
+  let finding = false;
+  let findOpener = null;
+  const sheet = document.createElement('style');
+  sheet.textContent = styles;
   let draftSelection = new Set();
   let saving = false;
-  const expandedWeeks = new Set();
   const actionMenuSelector='.plan-more-actions[open],.bulk-more-actions[open],.week-block-actions[open]';
   const closeOutsideMenus=event=>{
     const target=event.composedPath()[0];
     for(const menu of root.querySelectorAll(actionMenuSelector))if(!menu.contains(target))menu.open=false;
   };
   const todayDay = () => dateKey(typeof now === "function" ? now() : now, snapshot?.profile?.time_zone);
-  const { el, icon, disclosure } = ui(document);
+  const { el, disclosure, icon } = ui(document);
+  const focusView = createFocusView({
+    document, root, redraw: render, restoreControl, allowAlerts: allowFocusAlerts,
+    async dispatch(expectedId, action) {
+      const active = store;
+      try {
+        if (action.notify) {
+          const result = await reminderClient?.getStatus();
+          if (!open || active !== store) return;
+          if (result?.status?.permission !== 'granted') {
+            throw new Error('Notifications are unavailable. Uncheck the reminder to start without one.');
+          }
+        }
+        await active.updateFocus(expectedId, action);
+      } finally {
+        if (open && active === store) await refreshLocal();
+      }
+    }
+  });
   let settingsEditor = null, settingsEditorKey = "";
   let reminderClient = null, reminderUserId = null;
   let themeEditor = null, themeEditorUserId = null;
@@ -131,21 +159,31 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     settingsEditor?.dispose(); settingsEditor = null; settingsEditorKey = '';
     localVersion++;
     detailView.reset();
+    focusView.reset();
+    detailOpener = selectedKey = null;
+    finding = false;
+    findOpener = null;
+    items = [];
+    importStatus = {warnings:[], invalidTime:false};
+    workloadSelection = {};
+    todaySession = {};
+    monthSession = {};
+    document.defaultView.clearTimeout(minuteTimer);
+  }
+  async function canLeavePlan() {
+    const controller = planController;
+    if (!controller) return true;
+    if (controller.hasPendingLeaveDecision()) return false;
+    const decision = controller.requestLeave();
+    if (controller.hasPendingLeaveDecision() && activeTab !== 'planner') {
+      activeTab = 'planner';
+      selectedKey = null;
+      render();
+    }
+    return await decision && open && planController === controller;
   }
   async function close(force = false) {
-    if (force !== true && planController) {
-      /* The retained draft may be suspended behind Settings. Its leave dialog */
-      /* must be visible before waiting for a save/discard decision. */
-      const decision = planController.requestLeave();
-      if (planController.hasPendingLeaveDecision()) {
-        activeTab = "planner";
-        render();
-      }
-      if (!await decision) {
-        render();
-        return;
-      }
-    }
+    if (force !== true && planController && !await canLeavePlan()) return;
     resetControllers();
     open = false;
     systemTheme?.removeEventListener("change", onSystemThemeChange);
@@ -164,7 +202,7 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     if (!node || node.matches(':disabled') || node.getAttribute('aria-disabled') === 'true' ||
         (node.hasAttribute('tabindex') && node.tabIndex < 0)) return false;
     for (let parent = node; parent && parent !== host; parent = parent.parentElement) {
-      if (parent.hidden) return false;
+      if (parent.hidden || parent.inert) return false;
       const style = document.defaultView.getComputedStyle(parent);
       if (style.display === 'none' || style.visibility === 'hidden') return false;
       if (parent.tagName === 'DETAILS' && !parent.open) {
@@ -175,15 +213,32 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     return true;
   }
   function onKeyDown(event) {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || event.isComposing) return;
+    const shortcut = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k';
+    if (shortcut || (event.key === '/' && !root.activeElement?.matches('input, textarea, select, [contenteditable]'))) {
+      event.preventDefault();
+      event.stopPropagation();
+      openSearch();
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
+      const dialog = root.querySelector('.draft-dialog');
+      if (dialog) {
+        dialog.querySelector('[data-dismiss]')?.click();
+        return;
+      }
       const menu=[...root.querySelectorAll(actionMenuSelector)].find(node=>node.contains(root.activeElement))||root.querySelector(actionMenuSelector);
       if(menu){menu.open=false;menu.querySelector('summary')?.focus();return;}
+      if (root.querySelector('.detail')) {
+        root.querySelector('[data-control-id="Close details"]').click();
+        return;
+      }
       close();
     } else if (event.key === 'Tab') {
-      const controls = [...root.querySelectorAll('button, a[href], input:not([type="hidden"]), select, textarea, summary, [tabindex]')].filter(isVisibleControl);
+      const scope = root.querySelector('.draft-dialog, .detail') || root;
+      const controls = [...scope.querySelectorAll('button, a[href], input:not([type="hidden"]), select, textarea, summary, [tabindex]')].filter(isVisibleControl);
       const first = controls[0], last = controls.at(-1), active = root.activeElement;
       if (!controls.includes(active) || (event.shiftKey ? active === first : active === last)) {
         event.preventDefault();
@@ -207,7 +262,7 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     snapshot = store = null;
     userState = { starts: {}, completed: {} };
     planningState = emptyPlanningState(planningState.theme);
-    selectedKey = selectedDay = null;
+    selectedKey = null;
     notice = null;
     renderedTab = renderedDetailKey = null;
     savedContentScroll = savedDetailScroll = 0;
@@ -223,7 +278,10 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     unsubscribeStorage?.();
     unsubscribeStorage = null;
     localVersion++;
+    const nextItems = normalizeItems(nextSnapshot, nextUserState);
     snapshot = nextSnapshot;
+    items = nextItems;
+    importStatus = snapshotImportStatus(nextSnapshot);
     store = nextStore;
     userState = nextUserState;
     planningState = nextPlanningState;
@@ -304,9 +362,46 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
   }
   const combinedState = () => ({ ...planningState, completed: userState.completed });
   const historyFacts = () => ({ now: typeof now === "function" ? now() : now, timeZone: snapshot?.profile.time_zone });
-  const activeItems = (items) => items.filter((item) => !isHistoricalTask(item, combinedState(), historyFacts()));
-  function taskListController(items) {
-    const data = { items: items || normalizeItems(snapshot, userState), state: combinedState(), contexts: snapshot.contexts.filter((context) => (snapshot.selectedCalendars || snapshot.contexts.map((c) => c.code)).includes(context.code)), loadedRange: snapshot.range };
+  function currentItems() {
+    const state = combinedState(), facts = historyFacts();
+    return items.filter(item => !isHistoricalTask(item, state, facts));
+  }
+  function openSearch() {
+    if (finding || focusView.isOpen() || !snapshot || loading || selectedKey || root.querySelector('.draft-dialog')) return;
+    findOpener = root.activeElement?.dataset.controlId;
+    finding = true;
+    render();
+  }
+  function searchOverlay() {
+    const previous = root.querySelector('.quick-find');
+    return createQuickFind({
+      document, items, state: combinedState(), ...historyFacts(),
+      query: previous?.querySelector('input').value,
+      selectedKey: previous?.querySelector('[aria-selected=true]')?.dataset.key,
+      onChoose(key) {
+        finding = false;
+        showDetails(key);
+        detailOpener = findOpener || 'Search all calendars';
+      },
+      onClose() {
+        finding = false;
+        render();
+        restoreControl(findOpener || 'Search all calendars');
+      }
+    });
+  }
+  function restoreControl(id) {
+    const control = [...root.querySelectorAll('[data-control-id]')].find(node => node.dataset.controlId === id);
+    if (isVisibleControl(control)) control.focus({preventScroll: true});
+  }
+  function showDetails(key) {
+    detailOpener = root.activeElement?.dataset.controlId;
+    selectedKey = key;
+    notice = null;
+    render();
+  }
+  function taskListController() {
+    const data = { items, state: combinedState(), contexts: snapshot.contexts.filter((context) => (snapshot.selectedCalendars || snapshot.contexts.map((c) => c.code)).includes(context.code)), loadedRange: snapshot.range };
     if (!tasksController) {
       const capturedStore = store;
       const capturedUser = snapshot.profile.id;
@@ -319,10 +414,7 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
         ...data,
         now,
         timeZone: snapshot.profile.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone,
-        onOpenItem: (key) => {
-          selectedKey = key;
-          render();
-        },
+        onOpenItem: showDetails,
         onPreferences: async (value) => {
           verifyAccount();
           await capturedStore.setTaskPreferences?.(value);
@@ -351,12 +443,13 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     } else tasksController.setData(data, { render: false });
     return tasksController;
   }
-  async function showOverdue() {
+  async function showTasks(preset = 'all') {
     await changeTab("tasks");
     if (activeTab === "tasks" && snapshot) {
-      taskListController().showPreset("overdue");
+      taskListController().showPreset(preset);
     }
   }
+  const showOverdue = () => showTasks('overdue');
   const monthRange = () => ({ startDate: `${month}-01`, endDate: addDays(`${shiftMonth(month, 1)}-01`, -1) });
   async function refreshLocal() {
     const token = ++localVersion;
@@ -364,6 +457,7 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     const previousLoading=JSON.stringify(planningState.settings.calendarLoading);
     const { userState: nextUser, planningState: nextPlanning } = await readStoreState(capturedStore, planningState);
     if (!open || token !== localVersion || store !== capturedStore) return;
+    items = normalizeItems(snapshot, nextUser);
     userState = nextUser;
     planningState = nextPlanning;
     render();
@@ -384,6 +478,66 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
   async function completeItem(key, value) {
     return mutateLocal(() => store.setCompleted(key, value));
   }
+  async function updateToday(item) {
+    const session = todaySession;
+    if (session.pending) return;
+    session.pending = true;
+    session.message = null;
+    const activeStore = store;
+    try {
+      if (item) {
+        const token = await activeStore.applyTaskBatch([item.key], {completed: true});
+        session.undo = {token, item};
+        session.key = null;
+      } else {
+        const result = await activeStore.undoTaskBatch(session.undo.token);
+        if (result.skipped) session.message = 'A newer edit was kept.';
+        else session.key = session.undo.item.key;
+        session.undo = null;
+      }
+      if (session === todaySession) await refreshLocal();
+    } catch (error) {
+      session.message = error.message || 'Could not save this change. Try again.';
+    } finally {
+      session.pending = false;
+      if (session === todaySession) render();
+    }
+  }
+  const unverified = () => Boolean(refreshing || error || importStatus.invalidTime || snapshot?.unavailableCalendars?.length || snapshot?.selectedCalendars?.length === 0);
+  function todayPage() {
+    const {now: instant, timeZone} = historyFacts();
+    const now = new Date(instant);
+    const plans = planningState.plans;
+    const plan = selectTodayPlan(plans, dateKey(now, timeZone), planController?.selectedPlanId());
+    const session = todaySession;
+    if (!selectedKey && !finding && !focusView.isOpen()) {
+      minuteTimer = document.defaultView.setTimeout(render, 60000 - (now.getTime() % 60000));
+      minuteTimer?.unref?.();
+    }
+    return renderToday({
+      document, items, state: combinedState(), now, timeZone: timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+      loadedRange: snapshot.range, plan, refreshing, unverified: unverified(), session,
+      noSelection: snapshot.selectedCalendars?.length === 0, onSettings: () => changeTab('settings'),
+      onSelect(key) {
+        todaySession.key = key;
+        render();
+        root.querySelector('.study-next')?.scrollIntoView?.({block: 'nearest'});
+      },
+      onOpen: showDetails, onComplete: updateToday, onUndo: () => updateToday(),
+      onFocus: store.updateFocus && focusView.show,
+      onAdd: planController?.hasPendingWork() ? null : async proposal => {
+        if (session !== todaySession) return;
+        await changeTab('planner');
+        if (session === todaySession && activeTab === 'planner') planController?.addSuggestion(proposal);
+      },
+      async onPlanner() {
+        await changeTab('planner');
+        if (plan && session === todaySession && activeTab === 'planner') await planController?.openSavedPlan(plan.id);
+      },
+      onTasks: () => showTasks(),
+      onOverdue: showOverdue, onToday: () => navigate(todayDay().slice(0, 7))
+    });
+  }
   async function ensurePlanRange(range) {
     const userId = snapshot?.profile.id;
     if (!snapshot?.range || snapshot.range.startDate > range.startDate || snapshot.range.endDate < range.endDate) {
@@ -391,14 +545,14 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
       await load(true, { range: requestRange });
     }
     if (!open || error || snapshot?.profile.id !== userId) throw new Error(error || "Canvas account changed. Open the planner again.");
-    return { items: normalizeItems(snapshot, userState), state: planningState, completed: userState.completed, loadedRange: snapshot.range };
+    return { items, state: planningState, completed: userState.completed, loadedRange: snapshot.range };
   }
   async function navigate(nextMonth) {
     detailView.reset();
     month = nextMonth;
-    selectedDay = null;
+    workloadSelection.day = null;
     selectedKey = null;
-    expandedWeeks.clear();
+    monthSession = {ranges: monthSession.ranges};
     await load();
   }
   const detailView = createTaskDetailView({
@@ -409,16 +563,19 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     onTarget: (key, target) => mutateLocal(() => store.applyTaskBatch([key], { target })),
     onAllowSplitting: (key, value) => mutateLocal(() => store.setAllowSplitting(key, value)),
     onComplete: completeItem,
+    get onFocus() { return store?.updateFocus && focusView.show; },
     onClose: () => {
       selectedKey = null;
       notice = null;
       render();
+      restoreControl(detailOpener);
+      detailOpener = null;
     }
   });
   let renderedTab = null, renderedMonth = null, renderedDetailKey = null;
   let savedContentScroll = 0, savedDetailScroll = 0, renderedLoading = false;
   async function changeTab(tab) {
-    if (activeTab === "planner" && tab !== "planner" && tab !== "settings" && planController && !await planController.requestLeave()) return;
+    if (tab !== "planner" && tab !== "settings" && planController && !await canLeavePlan()) return;
     if (activeTab !== tab) detailView.reset();
     activeTab = tab;
     selectedKey = null;
@@ -428,24 +585,32 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
   }
   function settings() {
     const panel = el("section", "settings");
-    const heading=el('div','settings-heading');heading.append(el('h2','','Settings'));
+    const heading = el('div','settings-heading');
+    heading.append(el('h2','','Settings'));
+    if (snapshot.profile.time_zone) {
+      const zone = el('span','settings-zone');
+      zone.append(icon('clock'),el('span','',snapshot.profile.time_zone,true));
+      heading.append(zone);
+    }
     const general=el('section','general-settings');
-    const generalHeading=el('div','settings-group-heading');generalHeading.append(el('h3','','Appearance'),el('span','hint','Saved automatically'));general.append(generalHeading);
-    const calendars=disclosure('Choose calendars','calendar-selection settings-section',`${draftSelection.size} selected`);
+    const generalHeading = el('div','settings-group-heading');
+    generalHeading.append(icon('palette','ui-icon setting-icon'),el('h3','','Appearance'),el('span','hint','Saved automatically'));
+    general.append(generalHeading);
+    const calendars=disclosure('Choose calendars','calendar-selection settings-section',`${draftSelection.size} selected`,'calendar');
     calendars.open=calendarSettingsOpen||snapshot.selectedCalendars?.length===0;
     calendars.append(el('p','hint','Only selected calendars will be loaded. Your selection is saved for this Canvas account.'));
     panel.append(heading,general,calendars);
     const tools = el("div", "settings-actions");
     tools.append(
-      action("Select all calendars", "Select all", () => {
+      action("Select all calendars", "Select all calendars", () => {
         draftSelection = new Set(snapshot.contexts.map((context) => context.code));
         render();
       }),
-      action("Deselect all calendars", "Select none", () => {
+      action("Deselect all calendars", "Deselect all calendars", () => {
         draftSelection.clear();
         render();
       }),
-      action("Deselect unavailable calendars", "Remove unavailable", () => {
+      action("Deselect unavailable calendars", "Deselect unavailable calendars", () => {
         for (const code of snapshot.unavailableCalendars || []) draftSelection.delete(code);
         render();
       })
@@ -471,16 +636,19 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
       row.append(input, label);
       calendars.append(row);
     }
-    const save = action("Save calendar selection", saving ? "Saving\u2026" : "Save and load", async () => {
+    const save = action("Save calendar selection", saving ? "Saving\u2026" : "Save calendar selection", async () => {
       if (saving) return;
-      saving = true;
       const userId = snapshot.profile.id;
+      const selection = [...draftSelection];
+      if (planController && !await canLeavePlan()) return;
+      if (!open || snapshot?.profile.id !== userId || saving) return;
+      saving = true;
       try {
-        await store.setSelectedCalendars([...draftSelection]);
+        await store.setSelectedCalendars(selection);
         if (!open || snapshot?.profile.id !== userId) return;
         activeTab = "calendar";
         selectedKey = null;
-        expandedWeeks.clear();
+        monthSession = {ranges: monthSession.ranges};
         await load(true);
       } catch {
         notice = "Could not save your calendar selection. Please try again.";
@@ -491,7 +659,9 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     });
     save.disabled = saving;
     const calendarActions=el('div','settings-actions');calendarActions.append(save);
-    calendarActions.append(action("Retry unavailable calendars", "Retry calendar access", () => load(true, { retryUnavailable: true }), 'text-button'));
+    const retry = action("Retry unavailable calendars", "Retry calendar access", () => load(true, { retryUnavailable: true }), 'text-button');
+    setLabel(retry,'Retry calendar access');
+    calendarActions.append(retry);
     calendars.append(calendarActions);
     const languageField = el("label", "field", "Language / \u8BED\u8A00");
     const languageSelect = ui(document).select("Interface language", [["en", "English", true], ["zh-CN", "\u7B80\u4F53\u4E2D\u6587", true]], planningState.settings.language || "en");
@@ -562,107 +732,9 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     if (notice) panel.append(el("p", "notice", notice));
     return panel;
   }
-  function calendar(items) {
-    const container = el("div",'calendar-board');
-    container.tabIndex=0;setLabel(container,'Planning calendar view');
-    const weekdayRow = el("div", "weekday-row");
-    for (const day of ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]) weekdayRow.append(el("span", "", day));
-    container.append(weekdayRow);
-    const monthGrid = el("div", "month");
-    const weeks = monthWeeks(month);
-    const segments = weekSegments(items, weeks);
-    const byKey = new Map(items.map((item) => [item.key, item]));
-    let hoveredKey = null;
-    let focusedKey = null;
-    const itemBars = new Map();
-    const updateHighlights = () => {
-      for (const [key, bars] of itemBars) {
-        const highlighted = key === hoveredKey || key === focusedKey || key === selectedKey;
-        for (const bar of bars) bar.classList.toggle("highlighted", highlighted);
-      }
-    };
-    const today = todayDay();
-    const pressure = new Map(workloadSeries(items, combinedState(), { startDate: weeks[0][0], endDate: weeks.at(-1)[6] }).map((p) => [p.day, p]));
-    weeks.forEach((week, index) => {
-      const row = el("div", "week");
-      const days = el("div", "days");
-      week.forEach((day) => {
-        const cell = el("div", `day${day.slice(0, 7) === month ? "" : " outside"}${day === today ? " today" : ""}`);
-        cell.append(el("span", "day-number", String(Number(day.slice(-2))), true));
-        setLabel(cell, day);
-        const point = pressure.get(day);
-        const badgeText = String(point.tasks);
-        const badge = action(`View remaining tasks for ${day}`, badgeText, () => {
-          selectedDay = day;
-          selectedKey = null;
-          render();
-        }, `pressure-badge ${point.tasks ? pressureLevel(point.tasks, planningState.settings) : "empty"}`);
-        badge.dataset.pressureDay = day;
-        badge.hidden = !point.tasks;
-        badge.title = translate(document, `${point.tasks} remaining \xB7 ${point.minutes} min`);
-        cell.append(badge);
-        days.append(cell);
-      });
-      row.append(days);
-      const bars = el("div", "bars");
-      const shown = expandedWeeks.has(index) ? segments[index] : segments[index].slice(0, 4);
-      shown.forEach((segment, barIndex) => {
-        const item = byKey.get(segment.itemKey);
-        const bar = action({ key: "Open {title} in {contexts}", values: { title: item.title, contexts: item.contexts.join(", ") } }, "", () => {
-          selectedKey = item.key;
-          notice = null;
-          render();
-        }, `bar ${item.type}${item.completed ? " completed" : ""}`);
-        bar.dataset.controlId = `Open ${item.title} in ${item.contexts.join(", ")}`;
-        bar.append(el("span", "context-tag", shortContext(item.contexts[0]), true), el("span", "bar-title", `${item.completed ? "\u2713 " : ""}${item.title}`, true));
-        bar.dataset.itemKey = item.key;
-        if (!itemBars.has(item.key)) itemBars.set(item.key, []);
-        itemBars.get(item.key).push(bar);
-        bar.addEventListener("mouseenter", () => {
-          hoveredKey = item.key;
-          updateHighlights();
-        });
-        bar.addEventListener("mouseleave", () => {
-          hoveredKey = null;
-          updateHighlights();
-        });
-        bar.addEventListener("focus", () => {
-          focusedKey = item.key;
-          updateHighlights();
-        });
-        bar.addEventListener("blur", () => {
-          focusedKey = null;
-          updateHighlights();
-        });
-        bar.style.gridColumn = `${segment.startColumn + 1} / ${segment.endColumn + 2}`;
-        bar.style.gridRow = String(barIndex + 1);
-        bar.title = `${item.title}: ${item.startDay} \u2013 ${item.endDay}`;
-        bars.append(bar);
-      });
-      if (segments[index].length > 4) {
-        const expanded = expandedWeeks.has(index);
-        bars.append(action(expanded ? "Show fewer items" : "Show more items", expanded ? "Show less" : `+${segments[index].length - 4} more`, () => {
-          if (expanded) expandedWeeks.delete(index);
-          else expandedWeeks.add(index);
-          render();
-        }, "more"));
-      }
-      row.append(bars);
-      monthGrid.append(row);
-    });
-    updateHighlights();
-    container.append(monthGrid);
-    if (selectedDay) {
-      const point = pressure.get(selectedDay);
-      container.append(renderDayList({ document, day: selectedDay, items: items.filter((i) => point?.itemKeys.includes(i.key)), state: combinedState(), onOpenItem: (key) => {
-        selectedKey = key;
-        render();
-      }, onComplete: completeItem }));
-    }
-    return container;
-  }
   function render() {
     if (!open) return;
+    document.defaultView.clearTimeout(minuteTimer);
     const oldCalendars=root.querySelector('.calendar-selection');if(oldCalendars)calendarSettingsOpen=oldCalendars.open;
     const preserveScroll = renderedTab === activeTab && renderedMonth === month;
     if (!preserveScroll) savedContentScroll = 0;
@@ -682,65 +754,26 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
       setText(entry, "Planning");
       localizeTree(entry);
     }
-    const style = el("style", "", styles);
     const backdrop = el("div", "backdrop");
     const shell = el("section", "shell");
     shell.setAttribute("role", "dialog");
     shell.setAttribute("aria-modal", "true");
     shell.lang = getLanguage(document);
     setLabel(shell, "Planning calendar");
-    const header = el("header", "header");
-    const identity = el("div", "identity");
-    identity.append(el("h1", "", "Planning calendar"));
-    header.append(identity);
-    const controls = el("div", "controls");
-    if (activeTab === "calendar" || activeTab === "workload") {
-      const monthNav = el("div", "month-nav");
-      const prevMonth = action("Previous month", "", () => navigate(shiftMonth(month, -1)), "control icon-button");
-      prevMonth.append(icon("chevronLeft"));
-      const nextMonth = action("Next month", "", () => navigate(shiftMonth(month, 1)), "control icon-button");
-      nextMonth.append(icon("chevronRight"));
-      monthNav.append(
-        prevMonth,
-        el("span", "month-name", new Intl.DateTimeFormat(intlLocale(document), { month: "long", year: "numeric" }).format(/* @__PURE__ */ new Date(`${month}-01T12:00:00`))),
-        nextMonth,
-        action("Today", "Today", () => navigate(todayDay().slice(0, 7)))
-      );
-      controls.append(monthNav);
-    }
-    const refresh = action("Refresh calendar", "", () => load(true), 'control icon-button');
-    refresh.append(icon('refresh'));refresh.title=translate(document,'Refresh calendar');
-    const closeBtn = action("Close planning calendar", "", close, "close");
-    closeBtn.append(icon("close"));closeBtn.title=translate(document,"Close planning calendar");
-    controls.append(refresh, closeBtn);
-    header.append(controls);
-    shell.append(header);
-    const tabs = el("nav", "tabs");
-    tabs.setAttribute("role", "tablist");
-    setLabel(tabs, "Planner views");
-    for (const [tab, name, label] of [["calendar", "Calendar", "Planning calendar view"], ["tasks", "Tasks", "Task list view"], ["workload", "Workload", "Workload view"], ["planner", "Planner", "Planner view"], ["settings", "Settings", "Calendar settings"]]) {
-      const button = action(label, name, () => changeTab(tab), "tab");
-      button.id = `planner-tab-${tab}`;
-      button.tabIndex = activeTab === tab ? 0 : -1;
-      button.setAttribute("role", "tab");
-      button.setAttribute("aria-selected", String(activeTab === tab));
-      button.setAttribute("aria-controls", "planner-panel");
-      button.disabled = loading || saving || !snapshot;
-      tabs.append(button);
-    }
-    tabs.addEventListener('keydown', event => {
-      if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-      const choices=[...tabs.querySelectorAll('[role="tab"]:not(:disabled)')];
-      const index=choices.indexOf(event.target);if(index<0)return;
-      const next=event.key==='Home'?0:event.key==='End'?choices.length-1:(index+(event.key==='ArrowRight'?1:-1)+choices.length)%choices.length;
-      event.preventDefault();
-      choices.forEach((node,i)=>{node.tabIndex=i===next?0:-1;});choices[next].focus();
-    });
-    shell.append(tabs);
+    shell.append(renderNavigation({
+      document, activeTab, disabled: loading || saving || !snapshot, action, changeTab,
+      find: openSearch, refresh: () => load(true), close
+    }));
     const body = el("div", "content");
     body.id = "planner-panel";
     body.setAttribute("role", "tabpanel");
     body.setAttribute('aria-labelledby',`planner-tab-${activeTab}`);
+    if (activeTab === 'calendar' || activeTab === 'workload') {
+      body.append(renderMonthNav({
+        document, month, action, onShift: amount => navigate(shiftMonth(month, amount)),
+        onToday: () => navigate(todayDay().slice(0, 7))
+      }));
+    }
     if (loadingScreen) {
       const status=el('div','status calendar-loading');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
       const title=el('div','loading-title'),spinner=el('span','loading-spinner');spinner.setAttribute('aria-hidden','true');
@@ -765,8 +798,7 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
         status.append(el("p", "", `${error} Showing your last loaded data; refresh to verify current deadlines.`), action("Retry loading", "Retry", () => load(true, { retryUnavailable: true })));
         body.append(status);
       }
-      const items = normalizeItems(snapshot, userState);
-      for (const warning of [...(snapshot.warnings || []), ...snapshotImportWarnings(snapshot)]) {
+      for (const warning of [...(snapshot.warnings || []), ...importStatus.warnings]) {
         const message = el("p", "notice", warning);
         message.setAttribute("role", "status");
         body.append(message);
@@ -777,42 +809,62 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
         const todaySummary = el("div", "today-summary");
         todaySummary.append(el('span','',`Today · ${pressure.today.tasks} remaining`));
         if (pressure.overdue.length) todaySummary.append(action("View overdue homework", `${pressure.overdue.length} overdue`, showOverdue, 'overdue-shortcut'));
-        body.append(todaySummary);
+        body.querySelector('.month-nav').append(todaySummary);
       }
-      if (activeTab === "tasks") body.append(taskListController(items).render());
-      else if (activeTab === "workload") body.append(renderWorkloadView({ document, items: activeItems(items), state: combinedState(), range: monthRange(), now: typeof now === "function" ? now() : now, timeZone: snapshot.profile.time_zone, onOpenItem: (key) => {
-        selectedKey = key;
-        render();
-      }, onComplete: completeItem }));
+      if (activeTab === 'today') body.append(todayPage());
+      else if (activeTab === "tasks") body.append(taskListController().render());
+      else if (activeTab === "workload") body.append(renderWorkloadView({
+        document, items: currentItems(), state: combinedState(), range: monthRange(), ...historyFacts(),
+        selection: workloadSelection, onOpenItem: showDetails, onComplete: completeItem
+      }));
       else if (activeTab === "planner") {
-        const data = { items, state: planningState, completed: userState.completed, loadedRange: snapshot.range };
+        const data = { items, state: planningState, completed: userState.completed, loadedRange: snapshot.range, unverified: unverified() };
         if (!planController) {
-          planController = createPlannerController({ document, ...data, planClient: planClientFactory?.(snapshot.profile.id) || { save: async () => ({ ok: false, message: "Plan storage is unavailable." }), remove: async () => ({ ok: false, message: "Plan storage is unavailable." }) }, now, schedulerClient: schedulerClientFactory?.(snapshot.profile.id), timeZone: snapshot.profile.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone, onOpenItem: (key) => {
-            selectedKey = key;
-            render();
-          }, onComplete: completeItem, onReloadPlans: () => store.loadPlanningState(), ensureRange: ensurePlanRange });
+          planController = createPlannerController({ document, ...data, planClient: planClientFactory?.(snapshot.profile.id) || { save: async () => ({ ok: false, message: "Plan storage is unavailable." }), remove: async () => ({ ok: false, message: "Plan storage is unavailable." }) }, now, schedulerClient: schedulerClientFactory?.(snapshot.profile.id), timeZone: snapshot.profile.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone, onOpenItem: showDetails, onComplete: completeItem, onReloadPlans: () => store.loadPlanningState(), ensureRange: ensurePlanRange });
         } else planController.setData(data, { render: false });
         body.append(planController.render());
-      } else body.append(calendar(activeItems(items)));
-      if (snapshot.selectedCalendars?.length === 0) body.append(el("p", "hint", "No calendars selected. Choose calendars in Settings."));
+      } else body.append(renderMonth({
+        document, month, items: currentItems(), state: combinedState(), today: todayDay(), selectedKey,
+        timeZone: snapshot.profile.time_zone, session: monthSession, redraw: render,
+        preferredPlanId:planController?.selectedPlanId(), unverified:unverified(),
+        async onStudyBlock(id,day,blockId) {
+          await changeTab('planner');
+          if (open && activeTab === 'planner') await planController?.openSavedPlan(id,{day,blockId});
+        },
+        onOpenItem: showDetails, onComplete: completeItem
+      }));
+      if (activeTab !== 'today' && snapshot.selectedCalendars?.length === 0) body.append(el("p", "hint", "No calendars selected. Choose calendars in Settings."));
     }
     if (notice && activeTab !== "settings" && !selectedKey) body.append(el("p", "notice", notice));
     shell.append(body);
-    if (snapshot && activeTab !== "settings" && selectedKey && !loadingScreen && (!error || snapshot?.range)) {
-      const selected = normalizeItems(snapshot, userState).find((item) => item.key === selectedKey);
+    if (snapshot && selectedKey && !loadingScreen && (!error || snapshot?.range)) {
+      const selected = items.find((item) => item.key === selectedKey);
       if (selected) shell.append(detailView.render(selected));
     }
     backdrop.append(shell);
-    root.replaceChildren(style, backdrop);
-    if (focusId) {
+    if (finding && snapshot) {
+      shell.inert = true;
+      backdrop.append(searchOverlay());
+    }
+    root.replaceChildren(sheet, backdrop);
+    const panel = root.querySelector(".detail");
+    const focusing = snapshot && focusView.mount({shell, backdrop, session:planningState.focus, items, focusId});
+    if (root.querySelector('.draft-dialog')) {
+      root.querySelector('.draft-dialog [data-dismiss]:enabled')?.focus({preventScroll:true});
+    } else if (!focusing && finding) {
+      const field = root.querySelector('.quick-find input');
+      field.focus({preventScroll: true});
+      if (selection != null) field.setSelectionRange(selection, selection);
+    } else if (!focusing && panel && renderedDetailKey !== selectedKey) {
+      panel.querySelector('[data-control-id="Close details"]').focus({preventScroll: true});
+    } else if (!focusing && focusId) {
       const target = [...root.querySelectorAll("[data-control-id],[aria-label]")].find((n) => (n.dataset.controlId || n.getAttribute("aria-label")) === focusId);
       if (isVisibleControl(target)) target.focus({ preventScroll: true });
       if (selection != null && target?.type === "text") target.setSelectionRange(selection, selection);
     }
     if (!root.activeElement) root.querySelector('[data-control-id="Close planning calendar"]')?.focus({ preventScroll: true });
     body.scrollTop = savedContentScroll;
-    const detailPanel = root.querySelector(".detail");
-    if (detailPanel) detailPanel.scrollTop = savedDetailScroll;
+    if (panel) panel.scrollTop = savedDetailScroll;
     renderedLoading = loadingScreen;
     renderedTab = activeTab;
     renderedMonth = month;
@@ -831,9 +883,9 @@ function mountPlanner({ host, loadSnapshot, loadInitialTheme, storeFactory, plan
     if (nextMonth) {
       detailView.reset();
       syncNativeMonth(nextMonth);
-      activeTab = "calendar";
+      activeTab = month === todayDay().slice(0, 7) ? initialView : "calendar";
       selectedKey = null;
-      expandedWeeks.clear();
+      monthSession = {ranges: monthSession.ranges};
     }
     open = true;
     const openingRequest = ++requestId;

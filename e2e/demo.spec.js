@@ -77,6 +77,7 @@ test('a failed save preserves the draft, permits retry, and restores the saved p
   await control(frame, 'Expand plan settings').click();
   await control(frame, 'Plan name').fill('Retry demonstration');
   await control(frame, 'Plan name').press('Tab');
+  await page.getByText('Demo tools').click();
   await page.getByRole('button', {name: 'Fail next save'}).click();
   await control(frame, 'Save plan').click();
   await expect(frame.locator('.planner-notice')).toContainText('Could not save');
@@ -97,6 +98,8 @@ test('narrow layout supports keyboard tabs and has no serious accessibility viol
   expect(plannerAudit.violations.filter(issue => ['serious', 'critical'].includes(issue.impact))).toEqual([]);
   await frame.getByRole('tab', {name: 'Planner view'}).focus();
   await page.keyboard.press('Home');
+  await expect(frame.getByRole('tab', {name: 'Today view'})).toBeFocused();
+  await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
   await expect(frame.getByRole('tab', {name: 'Planning calendar view'})).toHaveAttribute('aria-selected', 'true');
   const results = await new AxeBuilder({page}).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
@@ -108,6 +111,7 @@ test('a changed deadline invalidates the saved task basis and can be replanned e
   const frame = await openDemo(page);
   await generate(frame);
   await acceptAndSave(frame);
+  await page.getByText('Demo tools').click();
   await page.getByRole('button', {name: 'Simulate deadline change'}).click();
   await expect(control(frame, 'Update plan task data')).toBeVisible();
   await control(frame, 'Generate balanced plan').click();

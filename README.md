@@ -1,93 +1,99 @@
 # Canvas Planning Calendar
 
-A Chrome extension that turns Canvas deadlines, estimated effort, and available study time into a concrete schedule. Students can review assignments, set working windows and daily capacity, generate work blocks, see conflicts and missing work, mark tasks complete, and regenerate the remaining plan.
+Plan a study day from your Illinois Canvas calendar. **Today** finds a time for the next assignment, shows what else is happening, and explains how much time is left. Lock a slot, generate the rest of the week, and export the study blocks you want to keep.
 
-**Try it without a Canvas account.** The local demo uses the same interface, scheduler, validator, and persistence services with clearly labeled fictional data. No backend, API key, or AI service is required.
+[中文使用说明](docs/usage-zh.md) · [Two-minute walkthrough](docs/demo-guide.md) · [Scheduling rules](docs/scheduling.md) · [Verification](docs/verification-2026-12-11.md)
 
-![A saved study plan with simulated assignments and fixed events](docs/demo/planner-desktop.png)
+![Today suggests 45 minutes of reading before a 10 am meeting, with upcoming deadlines alongside](docs/demo/today-desktop.png)
 
-## Run the demo
+## Try it without Canvas
 
-Prerequisites: Node.js **22.12+**, npm, and a current Chrome/Chromium browser.
+If you have the built files, open **`artifacts/Canvas-Planning-Calendar-Demo.html`** in Chrome. It runs offline. The demo uses fictional courses, the same planning interface and scheduler, and separate local storage. It never sends system notifications. Use **中文** on the demo toolbar to switch the entire interface to Chinese.
 
-```bash
+To build from source, use Node.js 22.12 or later and npm.
+
+```sh
 npm ci
-npm run demo
-```
-
-Open [the local demo](http://127.0.0.1:4173/). The server binds only to your computer and stops after one hour; Ctrl+C stops it sooner. To choose another port: `node scripts/preview.mjs --port=4175 --timeout=3600`.
-
-1. Open **Tasks**, select **Reading reflection**, change its estimated effort, and save.
-2. Open **Planner**. Click **Update plan task data** when an estimate has changed. Expand **Plan settings** to change working hours, capacity, dates, or rest days.
-3. Click **Generate**. Review the preview, **Accept generated plan**, then **Save**. Accept changes the draft; Save persists it.
-4. Complete a task in Tasks or its plan editor, then generate and save again. Refresh the browser to verify saved estimates, completion, and plans.
-5. Select **Too much work, too little time** to see each unassigned task and its missing minutes. **Simulate deadline change** demonstrates stale task data and a newly infeasible deadline. **Fail next save** demonstrates error recovery without discarding the draft.
-
-The demo clock stays at **November 5, 2026, 08:00 America/Chicago** so the walkthrough stays repeatable. Normal and constrained scenarios have separate browser-local storage; **Reset demo** restores only the selected fictional scenario. The standard sample contains seven assignments (one already completed), two fixed events, and a deliberately duplicated assignment source. Refresh does not duplicate tasks. A [two-minute demo script](docs/demo-guide.md) and [Chinese usage guide](docs/usage-zh.md) provide more detail.
-
-## Install the extension
-
-```bash
 npm run build
 ```
 
-Open `chrome://extensions`, enable Developer mode, select **Load unpacked**, and choose `dist/`. Sign into [Illinois Canvas](https://canvas.illinois.edu/calendar), reload the calendar, and select **Planning / 规划** next to the native calendar views. After source changes, rebuild, reload the extension, and refresh Canvas.
+You can also run `npm run demo` and open [the local demo](http://127.0.0.1:4173/). The server accepts loopback requests for one hour. Stop it with Ctrl+C or choose another port with `node scripts/preview.mjs --port=4175 --timeout=3600`.
 
-The integration is currently scoped to `canvas.illinois.edu`. It reads the signed-in user's calendar through Canvas APIs; local completion, estimates, targets, and work blocks do **not** submit work to Canvas or modify its deadlines. The build also includes `demo.html` as an extension-local demo page.
+1. Start with **A manageable study week** at 08:00 on November 5. Today suggests **Reading reflection** at 09:00–09:45. The studio meeting starts at 10:00.
+2. Choose **Add to plan**. The draft keeps that time locked. Choose **Generate** and inspect each proposed time and any missing minutes.
+3. Choose **Accept generated plan** and **Save**. Download **Export .ics** or select the block in **Calendar** to open its week.
+4. Set **Demo tools → Chicago time** to 10:00. In **Planner**, record the reading block and save. Reading stays on the task list until you finish the assignment.
+5. Switch to **Too much work, too little time** and generate a preview to see which assignments need more time. Each scenario keeps its own data. **Reset demo** clears only the selected sample.
 
-## What is implemented
+## Install the extension
 
-- Canvas assignment/event loading with pagination, selected calendars, bounded date ranges, account-scoped caching, and explicit authentication/access errors.
-- A searchable task agenda; local completion and undo; manual/rule/default effort estimates; personal finish targets; English and Chinese controls.
-- Per-weekday working windows, daily capacities, date overrides/rest days, fixed calendar events, and configurable breaks.
-- Automatic planning with a preview, per-task unassigned minutes/reasons, deadline/conflict checks, manual keyboard-accessible arrangement, drag-and-drop, and locked blocks.
-- Saved plan revisions, stale-data detection, completion-aware regeneration, and reload persistence. Deadline reminders and themes remain existing optional features; they are outside the core demo.
+1. Open `chrome://extensions` in Chrome. Enable **Developer mode**, choose **Load unpacked**, and select `dist/`. If you received the ZIP, extract it first and choose the folder containing `manifest.json`.
+2. Sign into [Illinois Canvas](https://canvas.illinois.edu/calendar) and reload the calendar. Click **Planning** next to the native calendar controls or use the toolbar icon. From another page, the icon opens the Illinois calendar.
+3. Open **Settings** to choose calendars, working hours, language and theme. The extension uses your Canvas account time zone even if your computer uses another one.
 
-## Architecture
+**Local edits stay on this device.** Marking work done, recording study time, running a timer and saving a plan leave Canvas submissions, grades and deadlines unchanged. A Canvas completion is read-only. You can undo a local completion.
 
-| Boundary | Main modules | Responsibility |
-| --- | --- | --- |
-| Extension integration | `content.js`, `background.js`, `canvas-api.js` | Mount the view, read Canvas, coordinate background requests |
-| Task domain | `model.js`, `tasks.js`, `estimates.js`, `dates.js` | Stable identities, deduplication, completion/effort, local dates and real instants |
-| Planning domain | `plans.js`, `availability.js`, `plan-validation.js`, `scheduler.js` | Plan snapshots, legal intervals, constraint checks, bounded scheduling |
-| Persistence | `storage.js`, `plan-service.js` | Account isolation, validated records, serialized task edits, revision-checked plan writes |
-| Interface | `view.js`, `tasks-view.js`, `planner-view.js`, `planner-week-view.js` | Native DOM controls inside a Shadow DOM, task/editor/week views |
-| Demo adapters | `demo/data.js`, `demo/storage.js`, `demo/demo.js` | Fixed fictional inputs and isolated local storage around the production core |
+## What you can do
 
-Source files live under `src/`. The extension has no runtime framework or hosted service; esbuild bundles ES modules for Manifest V3. Playwright and axe are development dependencies. See the [code tour and interview questions](docs/code-tour.md).
+| View | Useful actions |
+| --- | --- |
+| Today | Preview a different assignment, compare the suggestion with meetings and saved work, start a focus timer, or undo a local completion. |
+| Calendar | Switch between deadlines and date ranges. Select a day to see its tasks. The small clock marks saved study time. A warning flags a meeting conflict or an exceeded daily limit. Arrow keys move by day or week. |
+| Task list | Search, filter and group tasks. Edit estimates or personal finish targets in bulk. **Select all** includes all matches, including rows beyond the first 60. |
+| Planner | Preview available capacity, drag blocks or use the keyboard editor, reserve breaks and days off, log past blocks, and compare two to four saved plans. Narrow screens open an editable agenda. |
+| Workload | Inspect the busiest day, change between task counts and hours, or filter by course. Shared tasks count once. |
+| Settings | Choose English or 简体中文, customize appearance, change the loading range, manage estimates and enable optional deadline reminders. |
 
-## Scheduling method and tradeoffs
+Press **⌘K**, **Ctrl+K**, or **/** outside a text field to search loaded tasks and course names from any view. Use the arrow keys and Enter to open a result. Escape closes the current overlay first.
 
-The planner enforces releases, true deadlines, manual start days, the plan horizon, fixed events, working windows, daily capacity, completion, and retained locks. Default estimates are 60 minutes. Tasks remain continuous unless the user explicitly permits splitting **and** the estimate exceeds the configured threshold (60 minutes by default). Personal finish targets are displayed separately; they are not scheduling deadlines.
+![Saved plan with a locked morning block, study times, and a fixed calendar event](docs/demo/planner-desktop.png)
 
-It first tries continuous placement with bounded backtracking and deadline-oriented ordering. If that fails, permitted tasks can be split: zero-break plans use a day/interval/task maximum-flow subproblem; plans with breaks use greedy placement that reserves the actual gaps. A local improvement phase moves whole unlocked blocks to reduce daily peak load, then capacity-weighted imbalance and deadline proximity. Generated results are checked by a separate validation module before acceptance.
+## What the planner checks
 
-**This is a bounded heuristic, not a global optimizer.** Continuous candidates use interval boundaries; each search pass is capped at 2,000 states, and the extension uses a cooperative five-second calculation budget. Search exhaustion and timeouts are disclosed. A partial result does not prove no complete schedule exists. Every missing task remains in `validation.unassigned`, with missing minutes and an explanation in the preview. Invalid facts or conflicting locks must be resolved before a new calculation. See [the algorithm notes](docs/scheduling.md) for precise constraints and limitations.
+A task estimate comes from a manual value, the first matching rule, or the default of 60 minutes. Generating a plan considers the real deadline, release time, local start date, working windows, capacity, events, locked blocks, study records and breaks. Personal targets help sort tasks. The original deadline still governs scheduling.
 
-Times are stored as ISO instants with an offset and interpreted in the Canvas account's IANA zone. Missing DST clock times are rejected; repeated local times use the earlier start and later availability-window end. Work minutes count elapsed time, including 23/25-hour days. The browser tests run with an Asia/Shanghai browser zone against an America/Chicago account.
+- Each plan covers 1–180 days. It has one working window per day, with an optional override. A zero-minute budget makes a rest day. The default break is 15 minutes.
+- The scheduler first tries continuous blocks. A task may split only with explicit permission and an estimate above the configured threshold. With no break it can reallocate minutes using maximum flow. With breaks it reserves actual gaps between blocks.
+- The search uses at most 2,000 states per pass and a cooperative five-second budget. The result can be partial. The preview reports missing time by task. The method cannot guarantee a global optimum.
+- Regeneration keeps recorded, locked and completed work. A study record applies to a whole elapsed block in that plan. It reduces remaining planned time and never completes the assignment. Whole-task completion applies across plans.
+- A preview changes the draft only after acceptance. Save checks the revision. Changes in another tab, task data or calendar coverage require review. Refresh stale data before relying on suggested times.
+- Export includes eligible remaining study blocks from a saved, checked plan. The file is a snapshot. It does not update automatically. A downloaded file contains assignment titles and times.
 
-## Verification
+See [the scheduling notes](docs/scheduling.md) for the algorithm, handling of daylight saving time and examples of constraints.
 
-```bash
-npm test                         # Node domain, service, and DOM integration tests
-npx playwright install chromium  # one-time browser installation
-npm run test:e2e                  # builds, then runs real Chromium browser tests
-npm run benchmark                # fixed data; correctness checked on every run
-npm run screenshots              # creates four fictional screenshots locally
+## Privacy and permissions
+
+| Access | Purpose |
+| --- | --- |
+| `https://canvas.illinois.edu/*` | Read the signed-in user's selected calendars, display the planner, and optionally apply a theme to supported Canvas pages. |
+| `storage` | Keep settings, calendar snapshots, estimates, progress, timers and plan revisions on this device, scoped to the Canvas account. |
+| `alarms` and `notifications` | Run optional deadline reminders and an optional end-of-focus notice. Both start off. A focus notice contains no assignment details. |
+
+The extension uses no external backend or hosted AI service. The demo keeps fictional data in browser storage. The extension reads dated records from selected calendars in the loaded range. Canvas can omit undated assignments. Review import warnings, inaccessible calendars and changed dates before generating.
+
+## Build and verify
+
+```sh
+npm test
+npx playwright install chromium
+npm run test:e2e
+npm run benchmark
+npm run screenshots
+npm run package
 ```
 
-Current verification includes **448 Node tests** and **8 browser scenarios** covering the complete demo, insufficient time, save/retry/reload, changed deadlines, keyboard/narrow-screen accessibility, no external demo requests, and an installed Manifest V3 extension with **simulated Canvas API responses**. Exact final counts, commands, environment, and remaining gaps are in the [verification record](docs/verification-2026-11-06.md). The GitHub Actions workflow runs the Node suite, browser scenarios, and benchmark on Linux / Node 22; see [Actions](https://github.com/fuarthur/canvas-extension/actions) for the status of each commit.
+`npm run package` uses `zip` and `unzip` to build and verify `artifacts/Canvas-Planning-Calendar.zip`. The test suite can load a specific extracted build with `CANVAS_EXTENSION_DIR=/path/to/extracted npx playwright test e2e/extension.spec.js`. CI exercises the extracted package and offline file. For the optional Chinese video walkthrough, run `npm run walkthrough` with FFmpeg and ffprobe available.
 
-The [recorded benchmark](docs/benchmark-2026-11-05.json) uses fixed 28-day fixtures with 20/60/200 tasks, one warmup and three measured runs. Each run checks deadlines, release times, total effort, capacity, and breaks. Timings are local observations, not a performance improvement claim or a guarantee for arbitrary inputs.
+The [verification record](docs/verification-2026-12-11.md) lists the test results, [local measurements](docs/benchmark-2026-12-11.json), and reproduction steps. Browser tests use simulated Canvas responses with an unpacked Manifest V3 extension. Authenticated courses, operating-system notification delivery, physical mobile devices and screen-reader behavior still need live checks.
 
-## Known limits and verification boundaries
+## Code map
 
-- **Live authenticated Canvas, actual course permissions, system notifications, and sleep/restart behavior were not verified in this task.** Automated extension integration uses fully simulated responses; it does not establish live API compatibility.
-- The calendar API only provides dated items from selected calendars and the loaded range. Undated assignments may not be returned at all. Malformed/undated records that are returned get visible import warnings; conflicting duplicate dates block scheduling until refreshed.
-- One working window per day; no overnight window, task dependencies, recurring local events, or partial-progress tracking. Completing a task marks the whole task complete. Completed and locked blocks are retained during regeneration.
-- Regeneration replaces unfinished unlocked work. Deleted or unloaded tasks remain unverifiable in saved plans and block automatic generation until reviewed; estimates/date changes require explicit task-data updates.
-- Estimates are user/rule inputs. No learned estimates, measured learning benefit, global-optimality claim, user-count claim, or large-scale production claim is made.
-- Planning stores data on this device, with no cloud sync. The demo uses origin-local storage and Web Locks for cross-tab mutation serialization; runtimes without Web Locks only serialize within the current page.
-- Automated accessibility checks cover sampled Calendar/Planner states and keyboard tab navigation, not a full screen-reader or physical-device certification. The week grid can scroll horizontally on narrow screens; **Arrange** provides a keyboard alternative.
+| Area | Entry points |
+| --- | --- |
+| Canvas and account boundaries | `src/content.js`, `src/canvas-api.js`, `src/model.js`, `src/storage.js` |
+| Today and time tracking | `src/today.js`, `src/focus.js`, `src/focus-alerts.js`, `src/block-progress.js` |
+| Scheduling and persistence | `src/availability.js`, `src/scheduler.js`, `src/split-flow.js`, `src/plan-validation.js`, `src/plan-service.js` |
+| Interface and export | `src/view.js`, `src/quick-find.js`, `src/month-view.js`, `src/planner-view.js`, `src/study-blocks.js`, `src/ical.js` |
+| Demo and repeatable checks | `demo/`, `scripts/`, `test/`, `e2e/` |
 
-[Project walkthrough](docs/demo-guide.md) · [Code tour / interview prep / resume drafts](docs/code-tour.md) · [Detailed Chinese guide](docs/usage-zh.md) · [Work log](docs/portfolio-progress.md)
+The extension uses native DOM controls inside a shadow root and esbuild bundles. See the [code tour](docs/code-tour.md) and [earlier work log](docs/portfolio-progress.md).

@@ -42,11 +42,11 @@ test('Tab wraps visible enabled controls and ignores collapsed details',async()=
   // A closed disclosure summary remains reachable; its contents must not be.
   details.querySelector('summary').focus();
   assert.equal(s.key('Tab').defaultPrevented,true);
-  assert.equal(s.root.activeElement,s.control('Previous month'));
+  assert.equal(s.root.activeElement,s.control('Planning calendar view'));
   assert.equal(s.key('Tab',true).defaultPrevented,true);
   assert.equal(s.root.activeElement,details.querySelector('summary'));
   details.open=true;details.querySelector('button').focus();s.key('Tab');
-  assert.equal(s.root.activeElement,s.control('Previous month'));
+  assert.equal(s.root.activeElement,s.control('Planning calendar view'));
   last.focus();assert.equal(s.key('Tab').defaultPrevented,false);
   await s.close();
 });

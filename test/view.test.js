@@ -14,17 +14,20 @@ test('view tabs use one keyboard stop, arrow navigation and an explicitly labell
   await planner.show();
   const root = host.shadowRoot;
   let tabs = [...root.querySelectorAll('[role="tab"]')];
-  assert.deepEqual(tabs.map(tab => tab.tabIndex), [0, -1, -1, -1, -1]);
-  tabs[0].focus();
-  tabs[0].dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-  assert.equal(root.activeElement, tabs[4]);
-  assert.equal(tabs[0].getAttribute('aria-selected'), 'true', 'Arrow navigation must not discard a draft by activating a tab');
+  assert.deepEqual(tabs.map(tab => tab.tabIndex), [-1, 0, -1, -1, -1, -1]);
+  tabs[1].focus();
+  const sendKey = key => root.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true }));
+  sendKey('ArrowLeft');
+  assert.equal(root.activeElement, tabs[0]);
+  sendKey('ArrowLeft');
+  assert.equal(root.activeElement, tabs.at(-1));
+  assert.equal(tabs[1].getAttribute('aria-selected'), 'true', 'Arrow navigation must not discard a draft by activating a tab');
   root.activeElement.click();
   await new Promise(resolve => setTimeout(resolve, 0));
   tabs = [...root.querySelectorAll('[role="tab"]')];
-  assert.equal(tabs[4].getAttribute('aria-selected'), 'true');
-  assert.equal(root.querySelector('[role="tabpanel"]').getAttribute('aria-labelledby'), tabs[4].id);
-  tabs[4].dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+  assert.equal(tabs.at(-1).getAttribute('aria-selected'), 'true');
+  assert.equal(root.querySelector('[role="tabpanel"]').getAttribute('aria-labelledby'), tabs.at(-1).id);
+  sendKey('Home');
   assert.equal(root.activeElement, tabs[0]);
   planner.destroy();
   dom.window.close();
@@ -82,8 +85,10 @@ test('planning manifest entry targets only the Illinois Canvas calendar', () => 
 });
 
 test('hovering a calendar item highlights every week segment, without highlighting other items in its course', async () => {
-  const { dom, host, planner } = setup();
+  const { dom, host, planner, click } = setup();
   await planner.toggle();
+  assert.equal(host.shadowRoot.querySelectorAll('[data-item-key="assignment:987"]').length, 1);
+  await click('Show date ranges');
   const bars = [...host.shadowRoot.querySelectorAll('[data-item-key="assignment:987"]')];
   assert.equal(bars.length, 4);
   bars[0].dispatchEvent(new dom.window.MouseEvent('mouseenter'));
@@ -98,8 +103,9 @@ test('hovering a calendar item highlights every week segment, without highlighti
 });
 
 test('keyboard focus links calendar segments and survives pointer exit until focus moves away', async () => {
-  const { dom, host, planner } = setup();
+  const { dom, host, planner, click } = setup();
   await planner.toggle();
+  await click('Show date ranges');
   const bars = [...host.shadowRoot.querySelectorAll('[data-item-key="assignment:987"]')];
   bars[1].focus();
   assert.ok(bars.every(bar => bar.classList.contains('highlighted')));
@@ -118,6 +124,7 @@ test('keyboard focus links calendar segments and survives pointer exit until foc
 test('opening calendar details keeps all segments selected across rerenders and clears on detail close', async () => {
   const { host, planner, click } = setup();
   await planner.toggle();
+  await click('Show date ranges');
   host.shadowRoot.querySelector('[data-item-key="assignment:987"]').click();
   assert.equal(host.shadowRoot.querySelectorAll('.bar.highlighted').length, 4);
   await click('Refresh calendar');
@@ -423,5 +430,35 @@ test('an undated event remains inspectable without creating a calendar bar or cr
   } finally {
     planner.destroy();
     dom.window.close();
+  }
+});
+
+test('Today distinguishes an empty calendar selection from a malformed or intentionally absent deadline', async () => {
+  let due_at = 'bad', selectedCalendars = ['course_1'];
+  const s = setup(async () => ({
+    profile:fixture.profile, contexts:[{name:'Course 1',code:'course_1'}], selectedCalendars, events:[],
+    assignments:selectedCalendars.length ? [
+      {...fixture.assignment, assignment:{...fixture.assignmentDetail,due_at:'2026-09-16T12:00:00-05:00',unlock_at:null}},
+      {id:'assignment_666',title:'Other task',assignment:{due_at}}
+    ] : [],
+    range:{startDate:'2026-09-01',endDate:'2026-10-31'}
+  }));
+  try {
+    await s.planner.show();
+    await s.click('Today view');
+    const root = s.host.shadowRoot;
+    assert.match(root.textContent,/Other task.*deadline/);
+    assert.match(root.querySelector('.study-next').textContent,/Check your schedule/);
+    assert.equal(root.querySelector('[data-control-id="Add to plan"]'),null);
+    due_at = null;
+    await s.click('Refresh calendar');
+    assert.match(root.querySelector('.study-next').textContent,/Suggested time/);
+    selectedCalendars = [];
+    await s.click('Refresh calendar');
+    await s.click('Choose calendars');
+    assert.equal(root.querySelector('.calendar-selection').open,true);
+  } finally {
+    await s.planner.destroy();
+    s.dom.window.close();
   }
 });

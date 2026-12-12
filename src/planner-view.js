@@ -1,7 +1,7 @@
-import { setLanguage, getLanguage, setLabel, setText, translate, intlLocale } from "./i18n.js";
+import { setLanguage, getLanguage, setLabel, setText, translate } from "./i18n.js";
 import { isHistoricalTask } from "./tasks.js";
 import { ui, newId, formatMinutes } from "./ui.js";
-import { dateKey, addDays, daysBetween } from "./dates.js";
+import { dateKey, addDays } from "./dates.js";
 import { createPlan, copyPlan, updatePlan, snapshotTask, planSeries, comparePlans, intervalDays, resolvePlanTasks, taskUrgency, planFingerprint } from "./plans.js";
 import { resolveEstimate } from "./estimates.js";
 import { nonSplitThreshold } from "./planning-settings.js";
@@ -10,6 +10,10 @@ import { renderPlannerWeek, weekStart, HOUR_HEIGHT } from "./planner-week-view.j
 import { renderLineChart } from "./chart-view.js";
 import { renderScheduleEditor } from "./settings-view.js";
 import { renderPlanEditor } from "./plan-editor-view.js";
+import {renderProgress} from './progress-view.js';
+import {renderPlanStart} from './plan-start-view.js';
+import {draftSuggestedTime, selectTodayPlan} from './today.js';
+import {remainingBlocks, renderStudyBlocks, downloadStudyCalendar} from './study-blocks.js';
 function renderPlanComparison({ document, plans, facts }) {
   const { el, select } = ui(document);
   const panel = el("section", "plan-comparison"), chart = el("div"), summary = el("div", "summary-cards");
@@ -32,26 +36,32 @@ function createPlannerController(options) {
   const { document, planClient, onOpenItem, onComplete, onDirtyChange } = options;
   const { el, button, input, field, select, disclosure } = ui(document);
   const root = el("section", "planner-workbench");
-  let data = { items: options.items, state: options.state, loadedRange: options.loadedRange, completed: options.completed || {} };
+  const compact = document.defaultView.matchMedia?.('(max-width: 1040px)');
+  let agenda;
+  const onResize = () => { if (root.isConnected) draw(); };
+  compact?.addEventListener?.('change',onResize);
+  let data = { items: options.items, state: options.state, loadedRange: options.loadedRange, completed: options.completed || {}, unverified: options.unverified };
   let archives = { ...data.state.plans };
-  let draft = Object.values(archives).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  let draft = Object.values(archives).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
   draft = draft ? structuredClone(draft) : null;
   let dirty = false, notice = "", conflict = false, editing = null, prompt = null, saving = false, destroyed = false;
   let filters = { query: "", course: "all", sort: "dueAsc", group: false, status: "all" };
   let taskPage=0,scheduledPage=0,visibleWeek=null,weekScroll=9*HOUR_HEIGHT,weekScrollLeft=0,poolScroll=0,dropNotice='';
   const showDay=day=>{visibleWeek=weekStart(day);};
-  let generating = false, preview = null, previewFingerprint = null, generation = 0, progress = "";
+  let generation = null;
   const compared = new Set();
   const completionStates = new Map();
-  let chartMetric = "minutes", previewChartMode = "generated";
+  let chartMetric = "minutes";
   let drawFacts, drawResolved, drawSeries, segmentsByDay, minutesByTask, lastEndByTask;
   const now = () => new Date(typeof options.now === "function" ? options.now() : options.now);
   const today = () => dateKey(now(), options.timeZone);
   const facts = () => ({ items: data.items, completed: data.completed, now: now().toISOString(), loadedRange: data.loadedRange, state: data.state });
   const mark = (value) => {
     dirty = value;
+    const preview = generation?.result;
     root.querySelector('[data-control-id="Save plan"]')?.classList.toggle('primary',dirty&&!preview);
     root.querySelector('[data-control-id="Generate balanced plan"]')?.classList.toggle('primary',!dirty&&!preview);
+    if (dirty) root.querySelector('.export-calendar')?.remove();
     onDirtyChange?.(value);
   };
   async function setCompletion(key, value) {
@@ -92,13 +102,18 @@ function createPlannerController(options) {
     }
   };
   const finishPrompt = (value) => {
-    const resolve = prompt?.resolve;
+    const previous = prompt;
     prompt = null;
     draw();
-    resolve?.(value);
+    if (!value) {
+      const fallback = root.querySelector('[data-control-id="Save plan"]');
+      const target = [...root.querySelectorAll('[data-control-id]')].find(node => node.dataset.controlId === previous?.opener);
+      (target || fallback)?.focus({preventScroll:true});
+    }
+    previous?.resolve?.(value);
   };
   async function save() {
-    if (!draft || saving) return false;
+    if (!draft || saving || generation?.result) return false;
     const sent = structuredClone(draft);
     saving = true;
     draw();
@@ -124,6 +139,7 @@ function createPlannerController(options) {
     } else {
       notice = result?.message || "Could not save your plan.";
       conflict = result?.code === "CONFLICT";
+      if (prompt?.kind === 'leave') prompt.error = notice;
     }
     draw();
     return Boolean(result?.ok && clean);
@@ -141,22 +157,44 @@ function createPlannerController(options) {
   function discard() {
     draft = draft && archives[draft.id] ? structuredClone(archives[draft.id]) : null;
     mark(false);
+    conflict = false;
+    notice = '';
     editing = null;
   }
   function requestLeave() {
-    if (generating) cancelGeneration();
+    if (generation && !generation.result) cancelGeneration();
     if (!dirty) return Promise.resolve(true);
     if (prompt?.kind === "leave") return prompt.promise;
+    if (prompt) return Promise.resolve(false);
     let resolve;
     const promise = new Promise((r) => {
       resolve = r;
     });
-    prompt = { kind: "leave", resolve, promise };
+    const active = root.getRootNode().activeElement;
+    prompt = { kind: "leave", resolve, promise, opener:root.contains(active) ? active.dataset.controlId : null };
     draw();
     return promise;
   }
+  async function openSavedPlan(id, {day, blockId} = {}) {
+    if (!id || !archives[id] || destroyed) return;
+    if (id !== draft?.id) {
+      if (!await requestLeave() || destroyed || !archives[id]) return;
+      draft = structuredClone(archives[id]);
+      visibleWeek = null;
+      taskPage = scheduledPage = 0;
+      editing = null;
+      notice = '';
+    } else if (!day) return;
+    if (day) showDay(day);
+    draw();
+    if (blockId) {
+      const block = [...root.querySelectorAll('[data-segment-id]')].find(node => node.dataset.segmentId === blockId);
+      block?.querySelector('.week-block-title')?.focus({preventScroll:true});
+      block?.scrollIntoView?.({block:'nearest',inline:'nearest'});
+    }
+  }
   async function newPlan() {
-    if (!await requestLeave()) return;
+    if (!await requestLeave() || destroyed) return false;
     const day = today();
     draft = createPlan({ id: newId("plan"), name: translate(document, "New plan"), items: data.items, state: { ...data.state, completed: data.completed }, startDate: day, endDate: addDays(day, data.state.settings.schedule.horizonDays - 1), timeZone: options.timeZone, now: now() });
     mark(true);
@@ -164,6 +202,7 @@ function createPlannerController(options) {
     editing = null;
     visibleWeek=null;taskPage=0;scheduledPage=0;
     draw();
+    return true;
   }
   function arrange(itemKey, day = today(), segmentId, addImmediately = false, startTime) {
     const item = data.items.find((i) => i.key === itemKey);
@@ -191,6 +230,7 @@ function createPlannerController(options) {
     if(id){
       const segment=draft.segments.find(s=>s.id===id);if(!segment)return;
       const task=drawResolved.tasks[segment.itemKey];
+      if(segment.loggedAt)return;
       if(segment.locked||task?.completed){dropNotice='Unlock the block before moving it. Completed blocks cannot move.';draw();return;}
       const base=updatePlan(draft,{type:'removeSegment',id});
       const result=suggestSegment(base,segment.itemKey,{day,startTime,minutes:(Date.parse(segment.endAt)-Date.parse(segment.startAt))/60000},facts());
@@ -200,110 +240,110 @@ function createPlannerController(options) {
     const key=event.dataTransfer?.getData('application/x-canvas-planner-task');
     if(data.items.some(i=>i.key===key&&i.type==='assignment'&&!i.completed&&!data.completed[key]))arrange(key,day,undefined,true,startTime);
   }
-  const formatClock = (instant) => new Intl.DateTimeFormat(intlLocale(document, "en-GB"), { timeZone: options.timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(instant));
   function urgencyTag(urgent){
     const tag=el("span",`urgency-tag ${urgent.level}`,urgent.reason==="tight"?`Tight deadline · ${formatMinutes(urgent.bufferMinutes)} buffer`:urgent.label);
     if(urgent.description){tag.title=translate(document,urgent.description);tag.tabIndex=0;setLabel(tag,urgent.description);}
     return tag;
   }
+  function clearGeneration() {
+    const previous = generation;
+    generation = null;
+    if (previous?.fingerprint && !previous.result) options.schedulerClient.cancel();
+  }
   function cancelGeneration() {
-    generation++;
-    options.schedulerClient?.cancel();
-    generating = false;
-    progress = "";
+    clearGeneration();
     draw();
+  }
+  function invalidateStaleGeneration() {
+    if (!generation) return;
+    if (generation.draft === draft && (!generation.fingerprint || (!data.unverified && generation.fingerprint === planFingerprint(draft, facts())))) return;
+    if (generation.draft.id === draft?.id && !notice) {
+      notice = generation.result ? "This plan changed. Generate again." : "Task estimates, completion or this plan changed during generation. Generate again.";
+    }
+    clearGeneration();
   }
   async function generate() {
-    if (!draft || generating) return;
-    if (options.ensureRange) {
-      try {
-        const fresh = await options.ensureRange(draft.range);
-        if (fresh) data = { ...data, ...fresh };
-      } catch (error) {
-        notice = error.message;
+    if (destroyed || !draft || data.unverified || (generation && !generation.result)) return;
+    const run = { draft, progress: "Checking deadlines and working windows…" };
+    generation = run;
+    notice = "";
+    try {
+      if (options.ensureRange) {
         draw();
+        const before = data;
+        const fresh = await options.ensureRange(draft.range);
+        if (generation !== run) return;
+        if (fresh && data === before) data = { ...data, ...fresh };
+      }
+      if (data.unverified) {
+        notice = "Refresh the calendar to verify your schedule.";
         return;
       }
-    }
-    if (destroyed || !draft) return;
-    includeCurrentTasks();
-    const changes = resolvePlanTasks(draft, facts()).changes;
-    if (changes.length) {
-      notice = "Task data changed. Update plan task data before generating.";
+      includeCurrentTasks();
+      const basis = facts();
+      if (resolvePlanTasks(draft, basis).changes.length) {
+        notice = "Task data changed. Update plan task data before generating.";
+        return;
+      }
+      run.draft = draft;
+      run.fingerprint = planFingerprint(draft, basis);
+      const input = { plan: structuredClone(draft), items: structuredClone(data.items), completed: { ...data.completed }, now: basis.now, loadedRange: data.loadedRange, historyFilter: data.state.settings.historyFilter };
       draw();
-      return;
-    }
-    const version = ++generation;
-    const fingerprint = planFingerprint(draft, facts());
-    const input2 = { plan: structuredClone(draft), items: structuredClone(data.items), completed: { ...data.completed }, now: now().toISOString(), loadedRange: data.loadedRange, historyFilter: data.state.settings.historyFilter };
-    generating = true;
-    preview = null;
-    progress = "Checking deadlines and working windows\u2026";
-    draw();
-    let result;
-    try {
-      result = await options.schedulerClient.run(input2, { onProgress: (p) => {
-        if (generation === version) {
-          progress = p.phase === "balancing" ? `Balancing \xB7 peak ${formatMinutes(p.peakMinutes)}` : `Arranging ${p.day || ""}`;
-          const status = root.querySelector(".generation-progress");
-          if (status) setText(status, progress);
-        }
+      const result = await options.schedulerClient.run(input, { onProgress: (p) => {
+        if (generation !== run || run.result) return;
+        run.progress = p.phase === "balancing" ? `Balancing · peak ${formatMinutes(p.peakMinutes)}` : `Arranging ${p.day || ""}`;
+        const status = root.querySelector(".generation-progress");
+        if (status) setText(status, run.progress);
       } });
+      if (generation !== run) return;
+      if (result.status === "error" || result.status === "cancelled") {
+        notice = result.message || "Generation cancelled; your draft is unchanged.";
+        return;
+      }
+      run.result = result;
+      run.chartMode = "generated";
     } catch (error) {
-      result = { status: "error", message: error.message };
+      if (generation === run) notice = error.message;
+    } finally {
+      if (generation === run) {
+        if (!run.result) generation = null;
+        draw();
+      }
     }
-    if (destroyed || generation !== version) return;
-    generating = false;
-    progress = "";
-    if (planFingerprint(draft, facts()) !== fingerprint) {
-      notice = "Task estimates, completion or this plan changed during generation. Generate again.";
-      preview = null;
-      draw();
-      return;
-    }
-    if (result.status === "error" || result.status === "cancelled") {
-      notice = result.message || "Generation cancelled; your draft is unchanged.";
-      draw();
-      return;
-    }
-    preview = result;
-    previewChartMode = "generated";
-    previewFingerprint = fingerprint;
-    draw();
   }
-  function renderPreview() {
+  function renderPreview(run) {
+    const { result: preview, chartMode: previewChartMode } = run;
     const panel = el("section", `generated-preview${preview.validation?.complete ? '' : ' is-partial'}`);
     const header = el("div", "preview-header");
     const titleWrap = el("div", "preview-title-wrap");
     titleWrap.append(
       el("h3", "", preview.validation?.complete ? "Generated plan preview" : "Partial plan preview"),
-      el("p", "hint", `Peak ${formatMinutes(preview.metrics?.beforePeakMinutes || 0)} \u2192 ${formatMinutes(preview.metrics?.afterPeakMinutes || 0)}. Accepting changes the draft; Save keeps the archive.`)
+      el("p", "hint", `Peak ${formatMinutes(preview.metrics?.beforePeakMinutes || 0)} → ${formatMinutes(preview.metrics?.afterPeakMinutes || 0)}. Accept, then save to keep this schedule.`)
     );
     const actions = el("div", "preview-actions");
     if (preview.validation?.issues.every((i) => i.code === "OVERDUE")) actions.append(button("Accept generated plan", () => {
-      if (planFingerprint(draft, facts()) !== previewFingerprint) {
-        preview = null;
-        notice = "This plan changed. Generate again.";
+      invalidateStaleGeneration();
+      if (generation !== run) {
         draw();
         return;
       }
       const checked = validatePlan({ ...draft, segments: preview.segments }, facts());
       if (checked.issues.some((i) => i.code !== "OVERDUE")) {
         notice = "The preview no longer fits current time or task data. Generate again.";
-        preview = null;
+        generation = null;
         draw();
         return;
       }
       draft = { ...draft, segments: structuredClone(preview.segments) };
       mark(true);
-      preview = null;
+      generation = null;
       notice = "Generated work accepted into the draft. Save to keep it.";
       draw();
     }, "control primary"));
     actions.append(button("Discard generated preview", () => {
-      preview = null;
+      generation = null;
       draw();
-    }, "text-button", "Discard preview"));
+    }, "text-button"));
     header.append(titleWrap, actions);
     panel.append(header);
     const issueNodes = [];
@@ -322,22 +362,49 @@ function createPlannerController(options) {
     }
     const chartBar = el("div", "preview-chart-bar");
     const chartChoice = select("Preview chart", [["current", "Current plan"], ["generated", "Generated plan"]], previewChartMode, (value) => {
-      previewChartMode = value;
+      run.chartMode = value;
       draw();
     });
     chartBar.append(field("Preview chart", chartChoice));
-    panel.append(chartBar, renderLineChart({ document, series: [{ id: previewChartMode, name: previewChartMode === "current" ? "Current plan" : "Generated remaining work", localizeName: true, colorRole: 2, color: "#1b7a6b", points: previewChartMode === "current" ? drawSeries : planSeries({ ...draft, segments: preview.segments }, { ...drawFacts, mode: "remaining" }) }], metric: "minutes" }));
+    const previewBody = el('div','preview-body');
+    const graph = el('div','preview-workload');
+    graph.append(chartBar, renderLineChart({ document, series: [{ id: previewChartMode, name: previewChartMode === "current" ? "Current plan" : "Generated remaining work", localizeName: true, colorRole: 2, color: "#1b7a6b", points: previewChartMode === "current" ? drawSeries : planSeries({ ...draft, segments: preview.segments }, { ...drawFacts, mode: "remaining" }) }], metric: "minutes" }));
+    previewBody.append(renderStudyBlocks({document, blocks:remainingBlocks(preview.segments, drawFacts), timeZone:draft.timeZone}), graph);
+    panel.append(previewBody);
     return panel;
+  }
+  function canExport(validation) {
+    return draft.revision > 0 && !dirty && !conflict && !saving && !generation && !data.unverified &&
+      draft.timeZone === options.timeZone && ![...completionStates.values()].some(status => status.saving) &&
+      validation.issues.every(issue => issue.code === 'OVERDUE');
+  }
+  function exportCalendar() {
+    const current = facts();
+    const blocks = remainingBlocks(draft.segments, current);
+    if (!blocks.length || !canExport(validatePlan(draft, current))) {
+      notice = 'Check and save the latest plan before exporting.';
+    } else {
+      try {
+        downloadStudyCalendar(document, draft, blocks, current.now);
+        notice = 'Calendar file created. Changes to this plan won’t sync automatically.';
+      } catch {
+        notice = 'The calendar file could not be created. Try again.';
+      }
+    }
+    draw();
   }
   function draw() {
     const scroller = root.closest(".content");
     const scrollTop = scroller?.scrollTop;
     if (destroyed) return;
+    invalidateStaleGeneration();
+    const preview = generation?.result;
+    const generating = Boolean(generation && !preview);
     const oldWeek=root.querySelector('.week-scroll');if(oldWeek){weekScroll=oldWeek.scrollTop;weekScrollLeft=oldWeek.scrollLeft;}
     const oldPool=root.querySelector('.task-pool');if(oldPool)poolScroll=oldPool.scrollTop;
     setLanguage(document, data.state.settings.language);
     root.lang = getLanguage(document);
-    const disclosureKey = (n) => n.classList.contains('week-block-actions')?`block-${n.closest('[data-segment-id]').dataset.segmentId}-${n.closest('[data-plan-day]').dataset.planDay}`:n.dataset.planDay || n.className || "checks";
+    const disclosureKey = (n) => n.dataset.progressPlan ? 'progress-' + n.dataset.progressPlan : n.classList.contains('week-block-actions')?`block-${n.closest('[data-segment-id]').dataset.segmentId}-${n.closest('[data-plan-day]').dataset.planDay}`:n.dataset.planDay || n.className || "checks";
     const disclosures = new Map([...root.querySelectorAll("details")].map((n) => [disclosureKey(n), n.open]));
     const focused = document.activeElement?.shadowRoot?.activeElement || document.activeElement;
     const focusId = focused?.dataset?.controlId;
@@ -347,20 +414,12 @@ function createPlannerController(options) {
     const editorValues = currentEditor?.dataset.editorKey === editorKey ? Object.fromEntries([...currentEditor.querySelectorAll("input")].map((n) => [n.dataset.controlId, n.value])) : null;
     root.replaceChildren();
     const toolbar = el("div", "plan-toolbar");
-    toolbar.append(button("New plan", newPlan));
+    if (draft) toolbar.append(button("New plan", newPlan));
     if (Object.keys(archives).length) {
-      toolbar.append(select("Saved plans", [["", "Choose saved plan"], ...Object.values(archives).map((p) => [p.id, p.name, true])], draft?.id || "", async (id) => {
-        if (!id) return;
-        if (await requestLeave()) {
-          draft = structuredClone(archives[id]);
-          visibleWeek=null;taskPage=0;scheduledPage=0;
-          editing = null;
-          notice = "";
-          draw();
-        }
-      }));
+      toolbar.append(select("Saved plans", [["", "Choose saved plan"], ...Object.values(archives).map((p) => [p.id, p.name, true])], draft?.id || "", openSavedPlan));
     }
     root.append(toolbar);
+    toolbar.hidden = !toolbar.childElementCount;
     if (draft) {
       const moreActions = el("details", "plan-more-actions");
       const moreMenu = el("div", "plan-more-menu");
@@ -372,24 +431,29 @@ function createPlannerController(options) {
         editing = null;
         draw();
       }, "text-button"), button("Delete plan", () => {
-        prompt = { kind: "delete", id: draft.id, revision: draft.revision, name: draft.name };
+        prompt = { kind: "delete", id: draft.id, revision: draft.revision, name: draft.name, opener:'Delete plan' };
         draw();
       }, "text-button", "Delete"));
-      toolbar.querySelector('[data-control-id="Save plan"]').disabled = saving || prompt?.saving === true;
+      const saveButton = toolbar.querySelector('[data-control-id="Save plan"]');
+      saveButton.disabled = saving || Boolean(preview) || prompt?.saving === true;
+      if (preview) saveButton.title = translate(document,'Accept or discard the preview before saving.');
       if (options.schedulerClient) {
         toolbar.append(button("Generate balanced plan", generate, dirty||preview ? "control" : "control primary", generating ? "Generating\u2026" : "Generate"));
-        toolbar.querySelector('[data-control-id="Generate balanced plan"]').disabled = generating;
+        toolbar.querySelector('[data-control-id="Generate balanced plan"]').disabled = generating || Boolean(data.unverified);
         if (generating) toolbar.append(button("Cancel generation", cancelGeneration, "text-button"));
       }
-      const name = input("Plan name", draft.name, "text", (value) => change({ type: "rename", name: value }));
+      const name = input("Plan name", draft.name, "text", value => {
+        if (value !== draft.name) change({type: "rename", name: value});
+      });
       name.maxLength = 120;
       const saveStatus = el("span", "draft-notice", dirty ? "Unsaved changes" : "");
       saveStatus.setAttribute("role", "status");
       name.addEventListener("input", () => {
-        draft.name = name.value;
+        draft = { ...draft, name: name.value };
         mark(true);
         saveStatus.className = "draft-notice";
         setText(saveStatus, "Unsaved changes");
+        if (generation) draw();
       });
       const configuration = el("details", "plan-configuration");
       const configurationSummary = el("summary", "", "Plan settings");
@@ -426,15 +490,22 @@ function createPlannerController(options) {
           segmentsByDay.get(day).push(segment);
         }
         minutesByTask.set(segment.itemKey, (minutesByTask.get(segment.itemKey) || 0) + (Date.parse(segment.endAt) - Date.parse(segment.startAt)) / 6e4);
-        if (!lastEndByTask.has(segment.itemKey) || segment.endAt > lastEndByTask.get(segment.itemKey)) lastEndByTask.set(segment.itemKey, segment.endAt);
+        if (!lastEndByTask.has(segment.itemKey) || Date.parse(segment.endAt) > Date.parse(lastEndByTask.get(segment.itemKey))) lastEndByTask.set(segment.itemKey, segment.endAt);
       }
       const resolved = drawResolved;
       const validation = validatePlan(draft, drawFacts);
+      if (canExport(validation) && remainingBlocks(draft.segments, drawFacts).length) {
+        const download = ui(document).contentButton('Export study blocks', exportCalendar, 'control export-calendar', 'Export .ics');
+        download.title = translate(document,'Download saved study blocks as a calendar file.');
+        download.prepend(ui(document).icon('download'));
+        toolbar.insertBefore(download, moreActions);
+      }
       const subbar = el("div", "plan-subbar");
       const planMeta = el("div", "plan-meta");
       planMeta.append(el("span", "plan-range", `${draft.range.startDate} – ${draft.range.endDate}`, true), el('span','hint',draft.timeZone,true), saveStatus);
       const status = el("div", "plan-status");
-      status.append(el("strong", validation.complete ? "success" : "", validation.complete ? "All tasks arranged \xB7 deadline checks passed" : validation.valid ? "Draft \xB7 some work is not arranged" : "Draft \xB7 constraints need attention"));
+      if (data.unverified) status.append(el('strong','','Refresh the calendar to verify your schedule.'));
+      else status.append(el("strong", validation.complete ? "success" : "", validation.complete ? "All tasks arranged \xB7 deadline checks passed" : validation.valid ? "Some work still needs a time" : "Review scheduling conflicts"));
       const remaining = Object.values(validation.unassigned).reduce((n, v) => n + v, 0);
       if (remaining) status.append(el("span", "hint", `${formatMinutes(remaining)} unassigned`));
       if (validation.issues.length) {
@@ -448,7 +519,16 @@ function createPlannerController(options) {
         status.append(details);
       }
       subbar.append(planMeta, status);
-      root.append(subbar, configuration);
+      root.append(subbar);
+      const progress = renderProgress({
+        document,plan:draft,tasks:resolved.tasks,now:drawFacts.now,disabled:Boolean(generation || saving || conflict),
+        onRecord(block) {
+          if (editing?.segmentId === block.id) editing = null;
+          change({type:'recordBlock',id:block.id,at:block.loggedAt ? null : now().toISOString()});
+        }
+      });
+      if (progress) root.append(progress);
+      root.append(configuration);
       if (resolved.changes.length) {
         const stale = el("div", "plan-stale-banner");
         stale.append(el("p", "notice", `${resolved.changes.length} tasks changed since this plan was saved.`), button("Update plan task data", () => {
@@ -473,21 +553,27 @@ function createPlannerController(options) {
         draw();
         root.querySelector(`[data-plan-day="${day}"]`)?.scrollIntoView?.({ block: "nearest" });
       } }));
-      if (progress) root.append(el("p", "hint generation-progress", progress));
-      if (preview) root.append(renderPreview());
+      if (generating) root.append(el("p", "hint generation-progress", generation.progress));
+      if (preview) root.append(renderPreview(generation));
       const renderEditor = () => renderPlanEditor({ document, plan: draft, ...editing, editorValues, facts: facts(), resolvedTask: drawResolved.tasks[editing.itemKey], completionStatus: completionStates.get(editing.itemKey), onComplete: onComplete ? setCompletion : undefined, onOpen: onOpenItem, onApply: change, onClose: () => {
         editing = null;
         draw();
       } });
       const columns = el("div", "plan-columns");
-      columns.append(pool(), daily(renderEditor));
+      if (compact?.matches) {
+        const picker = disclosure('Plan tasks','pool-drawer');
+        picker.append(pool());
+        columns.append(picker);
+      } else columns.append(pool());
+      columns.append(daily(renderEditor));
       root.append(columns, analytics);
     } else {
-      const empty=el('div','empty-state');
-      empty.append(el('h3','','Arrange your week'),el('p','','Create a plan, then generate a schedule or arrange tasks yourself.'),button('Create first plan',newPlan,'control primary','New plan'));
-      root.append(empty);
+      root.append(renderPlanStart({
+        document, ...data, timeZone:options.timeZone, now:now(), onNew:newPlan,
+        onGenerate:options.schedulerClient && (async () => { if (await newPlan()) await generate(); })
+      }));
     }
-    if (notice) {const message=el("p", `planner-notice ${conflict ? "notice" : "hint"}`, notice);message.setAttribute('role','status');root.append(message);}
+    if (notice) {const message=el("p", `planner-notice ${conflict ? "notice" : "hint"}`, notice);message.setAttribute('role','status');toolbar.after(message);}
     if (conflict) root.append(button("Reload saved plan", async () => {
       try {
         if (options.onReloadPlans) {
@@ -525,16 +611,33 @@ function createPlannerController(options) {
       root.append(comparison);
     }
     if (prompt) {
-      const dialog = el("section", "draft-dialog");
+      const dialog = el("dialog", "draft-dialog");
       dialog.setAttribute("role", "alertdialog");
+      dialog.setAttribute("aria-modal", "true");
       setLabel(dialog, prompt.kind === "leave" ? "Unsaved plan" : "Delete plan");
       if (prompt.kind === "leave") {
-        dialog.append(el("h3", "", "Save your plan before leaving?"), button("Save draft and continue", async () => {
-          if (await save()) finishPrompt(true);
-        }), button("Discard draft changes", () => {
+        const decision = prompt;
+        dialog.append(el("h3", "", "Save your plan before leaving?"));
+        if (preview) dialog.append(el('p','hint','Accept or discard the preview before saving.'));
+        if (decision.error) {
+          const message = el('p','notice',decision.error);
+          message.setAttribute('role','alert');
+          dialog.append(message);
+        }
+        const confirm = button("Save draft and continue", async () => {
+          if (decision !== prompt || saving) return;
+          decision.error = '';
+          if (await save() && decision === prompt) finishPrompt(true);
+        }, "control primary", saving ? 'Saving…' : 'Save draft and continue');
+        confirm.disabled = saving || Boolean(preview);
+        const abandon = button("Discard draft changes", () => {
+          if (decision !== prompt || saving) return;
+          generation = null;
           discard();
           finishPrompt(true);
-        }, "text-button"), button("Return to editing", () => finishPrompt(false), "text-button"));
+        }, "text-button");
+        abandon.disabled = saving;
+        dialog.append(confirm, abandon, button("Return to editing", () => finishPrompt(false), "text-button"));
       } else {
         const deletion = prompt;
         const confirm = button("Confirm delete plan", async () => {
@@ -563,20 +666,33 @@ function createPlannerController(options) {
           draw();
         });
         confirm.disabled = deletion.saving === true || saving;
-        const cancel = button("Cancel delete plan", () => {
-          prompt = null;
-          draw();
-        }, "text-button");
+        const cancel = button("Cancel delete plan", () => finishPrompt(false), "text-button");
         cancel.disabled = deletion.saving === true;
         dialog.append(el("h3", "", `Delete \u201C${deletion.name}\u201D?`), el("p", "hint", "This removes only this saved plan."), confirm, cancel);
       }
+      const dismiss = dialog.lastElementChild;
+      dismiss.dataset.dismiss = '';
+      dismiss.autofocus = true;
+      dialog.addEventListener('cancel',event => {
+        event.preventDefault();
+        dismiss.click();
+      });
       root.append(dialog);
+      const display = () => {
+        if (!dialog.isConnected || dialog.open) return;
+        if (dialog.showModal) dialog.showModal();
+        else dialog.setAttribute('open','');
+        if (dismiss.disabled) dialog.focus({preventScroll:true});
+        else dismiss.focus({preventScroll:true});
+      };
+      if (root.isConnected) display();
+      else queueMicrotask(display);
     }
     for (const detail of root.querySelectorAll("details")) {
       const label = disclosureKey(detail);
       if (disclosures.has(label)) detail.open = disclosures.get(label);
     }
-    if (focusId) {
+    if (focusId && !prompt) {
       const target = [...root.querySelectorAll("[data-control-id]")].find((n) => n.dataset.controlId === focusId);
       target?.focus({ preventScroll: true });
       if (cursor != null && target?.type === "text") target.setSelectionRange(cursor, cursor);
@@ -585,7 +701,7 @@ function createPlannerController(options) {
     const timeline=root.querySelector('.week-scroll');if(timeline){timeline.scrollTop=weekScroll;timeline.scrollLeft=weekScrollLeft;}
     const taskList=root.querySelector('.task-pool');if(taskList)taskList.scrollTop=poolScroll;
     // Initial render may be returned before the host mounts this view.
-    queueMicrotask(()=>{if(root.contains(timeline)){timeline.scrollTop=weekScroll;timeline.scrollLeft=weekScrollLeft;}if(root.contains(taskList))taskList.scrollTop=poolScroll;});
+    queueMicrotask(()=>{if(timeline && root.contains(timeline)){timeline.scrollTop=weekScroll;timeline.scrollLeft=weekScrollLeft;}if(taskList && root.contains(taskList))taskList.scrollTop=poolScroll;});
   }
   function pool() {
     const panel = el("aside", "task-pool");
@@ -697,18 +813,88 @@ function createPlannerController(options) {
     return panel;
   }
   function daily(renderEditor) {
-    const clamped=today()<draft.range.startDate?draft.range.startDate:today()>draft.range.endDate?draft.range.endDate:today();
-    if(!visibleWeek||addDays(visibleWeek,6)<draft.range.startDate||visibleWeek>draft.range.endDate)showDay(clamped);
-    const panel=renderPlannerWeek({document,plan:draft,startDay:visibleWeek,today:today(),points:new Map(drawSeries.map(p=>[p.day,p])),segmentsByDay,tasks:drawResolved.tasks,events:fixedFacts(draft,data.items).map(event=>({...event,completed:Boolean(event.completed||data.completed[event.key])})),formatClock,dropNotice,completionStates,
-      onNavigate:(day,current)=>{showDay(current?clamped:day);dropNotice='';if(current)weekScroll=9*HOUR_HEIGHT;draw();},
-      onDrop:dropOnWeek,onEdit:arrange,onRemove:id=>{if(editing?.segmentId===id)editing=null;change({type:'removeSegment',id});},onLock:(id,locked)=>change({type:'lock',id,locked}),onOpen:key=>onOpenItem?.(key),onComplete:onComplete?setCompletion:undefined,
-      urgency:task=>{const urgent=taskUrgency(data.items.find(i=>i.key===task.key)||task,{now:now(),lastEndAt:lastEndByTask.get(task.key),completed:task.completed});return {level:urgent.level,tag:urgent.label?urgencyTag(urgent):null};}
+    const accountDay = dateKey(drawFacts.now, draft.timeZone);
+    const {startDate, endDate} = draft.range;
+    const anchor = accountDay < startDate ? startDate : accountDay > endDate ? endDate : accountDay;
+    if (!visibleWeek || addDays(visibleWeek, 6) < startDate || visibleWeek > endDate) showDay(anchor);
+    const currentItems = new Map(data.items.map(item => [item.key,item]));
+    const events = fixedFacts(draft, data.items).map(event => ({
+      ...event, completed:Boolean(event.completed || data.completed[event.key])
+    }));
+    const panel = renderPlannerWeek({
+      document, plan:draft, startDay:visibleWeek, today:accountDay,
+      points:new Map(drawSeries.map(point => [point.day,point])),
+      segmentsByDay, tasks:drawResolved.tasks, events, dropNotice, completionStates,
+      agenda:agenda ?? compact?.matches,
+      onMode(value) {
+        agenda = value;
+        draw();
+      },
+      onNavigate(day, current) {
+        showDay(current ? anchor : day);
+        dropNotice = '';
+        if (current) weekScroll = 9 * HOUR_HEIGHT;
+        draw();
+      },
+      onDrop:dropOnWeek,
+      onEdit:arrange,
+      onRemove(id) {
+        if (editing?.segmentId === id) editing = null;
+        change({type:'removeSegment',id});
+      },
+      onLock:(id,locked) => change({type:'lock',id,locked}),
+      onOpen:key => onOpenItem?.(key),
+      onComplete:onComplete ? setCompletion : undefined,
+      urgency(task) {
+        const urgent = taskUrgency(currentItems.get(task.key) || task, {
+          now:drawFacts.now, lastEndAt:lastEndByTask.get(task.key), completed:task.completed
+        });
+        return {level:urgent.level, tag:urgent.label ? urgencyTag(urgent) : null};
+      }
     });
-    if(editing){const editor=renderEditor();editor.classList.add('week-selected-editor');panel.insertBefore(editor,panel.querySelector('.week-scroll'));}
+    if (editing) {
+      const editor = renderEditor();
+      editor.classList.add('week-selected-editor');
+      panel.insertBefore(editor,panel.querySelector('.week-scroll, .week-agenda'));
+    }
     return panel;
   }
-  const api = { hasPendingLeaveDecision() {
+  const hasPendingWork = () => Boolean(dirty || prompt || saving || generation || conflict);
+  function addSuggestion(proposal) {
+    if (destroyed || hasPendingWork()) return;
+    const instant = now();
+    const timeZone = options.timeZone;
+    const day = dateKey(instant,timeZone);
+    const plan = selectTodayPlan(archives,day,draft?.id);
+    const next = draftSuggestedTime({
+      items:data.items, state:{...data.state,completed:data.completed}, loadedRange:data.loadedRange,
+      unverified:data.unverified, now:instant, timeZone, plan
+    },proposal,{planId:newId('plan'),blockId:newId('block'),name:translate(document,'New plan')});
+    if (!next) {
+      notice = 'This time is no longer available. Check Today for a new suggestion.';
+      draw();
+      return;
+    }
+    draft = next;
+    editing = null;
+    taskPage = scheduledPage = 0;
+    showDay(day);
+    mark(true);
+    notice = 'Time locked in the draft. Save to keep it, or generate the rest of your plan.';
+    draw();
+    root.querySelector('[data-control-id="Save plan"]')?.focus({preventScroll:true});
+    const blockId = next.segments.at(-1).id;
+    const block = [...root.querySelectorAll('[data-segment-id]')].find(node => node.dataset.segmentId === blockId);
+    const scroll = root.querySelector('.week-scroll');
+    if (block && scroll) {
+      weekScroll = Math.max(0, parseFloat(block.style.top) - HOUR_HEIGHT / 2);
+      scroll.scrollTop = weekScroll;
+    }
+  }
+  const api = { addSuggestion, openSavedPlan, hasPendingWork, hasPendingLeaveDecision() {
     return prompt?.kind === "leave";
+  }, selectedPlanId() {
+    return draft?.id;
   }, render() {
     draw();
     return root;
@@ -722,10 +908,13 @@ function createPlannerController(options) {
       } else draft = incoming[draft.id] ? structuredClone(incoming[draft.id]) : null;
     }
     archives = incoming;
+    if (editing?.segmentId && !draft?.segments.some(block => block.id === editing.segmentId && !block.loggedAt)) editing = null;
     if(editing&&!draft?.tasks[editing.itemKey]&&!data.items.some(item=>item.key===editing.itemKey))editing=null;
     if (render) draw();
+    else invalidateStaleGeneration();
   }, requestLeave, destroy() {
-    generation++;
+    compact?.removeEventListener?.('change',onResize);
+    generation = null;
     options.schedulerClient?.destroy();
     destroyed = true;
     prompt?.resolve?.(false);

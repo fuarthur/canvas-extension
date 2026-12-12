@@ -14,7 +14,7 @@ function safeCanvasLink(value) {
 }
 function createTaskDetailView(options) {
   const { document, getData } = options;
-  const { el, button, input, field, icon } = ui(document);
+  const { el, button, contentButton, input, field, icon } = ui(document);
   let key = null, panel = null, target = null, targetDirty = false, currentItem = null;
   let baseline = null, generation = 0, notice = "", planningOpen = false;
   let effortDraft = null, effortDirty = false, effortRevision = 0, effortAttempt = 0;
@@ -106,7 +106,7 @@ function createTaskDetailView(options) {
         month: "short",
         day: "numeric",
         year: "numeric",
-        ...dayOnly ? {} : { hour: "2-digit", minute: "2-digit" },
+        ...dayOnly ? {} : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" },
         timeZone: dayOnly ? "UTC" : getData().timeZone
       }).format(instant);
     };
@@ -128,7 +128,7 @@ function createTaskDetailView(options) {
         }
         return run(() => options.onStart(item.key, start.value));
       });
-      planningOptions.append(field("Plan start date", start), button("Use Canvas start date", () => run(() => options.onStart(item.key, null)), "text-button", "Use Canvas date"));
+      planningOptions.append(field("Plan start date", start), button("Use Canvas start date", () => run(() => options.onStart(item.key, null)), "text-button"));
       if (item.needsStart) planningOptions.append(el("p", "hint", "No Canvas open date; choose when you plan to start."));
     }
     const estimate = resolveEstimate(item, planningState);
@@ -144,13 +144,13 @@ function createTaskDetailView(options) {
     const saveEffortButton = button("Save estimated effort", () => {
       captureEffort();
       return saveEffort(retryAutomatic ? null : Number(effortDraft));
-    }, "control", "Save effort");
-    const automaticEffort = button("Use automatic estimate", () => saveEffort(null), "text-button", "Use rule / default");
+    }, "control", "Save");
+    const automaticEffort = button("Use automatic estimate", () => saveEffort(null), "text-button");
     function updateEffortFeedback() {
       const failed = effortStatus === "error";
       const retryLabel = retryAutomatic ? "Retry automatic estimate" : "Retry effort save";
       setLabel(saveEffortButton, failed ? retryLabel : "Save estimated effort");
-      setText(saveEffortButton, effortSaving ? "Saving…" : failed ? retryLabel : "Save effort");
+      setText(saveEffortButton, effortSaving ? "Saving…" : failed ? retryLabel : "Save");
       saveEffortButton.disabled = effortSaving || !effortDirty;
       automaticEffort.disabled = effortSaving && retryAutomatic;
       const message = { dirty: "Unsaved effort changes.", saving: "Saving effort…", saved: "Effort saved.", error: retryAutomatic ? "Automatic estimate was not saved. Try again." : "Effort was not saved. Retry your change." }[effortStatus] || "";
@@ -220,7 +220,7 @@ function createTaskDetailView(options) {
         return;
       }
       return saveTarget(value);
-    }, "control", "Set planned finish"), button("Clear planned finish", () => saveTarget(null), "text-button", "Clear planned finish"));
+    }, "control"), button("Clear planned finish", () => saveTarget(null), "text-button", "Clear planned finish"));
     if (saved && item.dueAt && Date.parse(targetInstant(saved, getData().timeZone)) > Date.parse(item.dueAt)) planningOptions.append(el("p", "notice", "Target is after the deadline"));
     if (item.type === "assignment") {
       const once = input("Allow splitting", "", "checkbox");
@@ -237,6 +237,11 @@ function createTaskDetailView(options) {
     const completion = el("label", "check");
     completion.append(completed, document.createTextNode(translate(document, item.canvasCompleted ? "Completed in Canvas" : "Complete in this extension")));
     panel.append(completion);
+    if (item.type === 'assignment' && !item.completed && options.onFocus) {
+      const start = contentButton('Start focus from task', () => options.onFocus(item), 'control detail-focus', planningState.focus ? 'Return to focus' : 'Start focus');
+      start.prepend(icon('play'));
+      panel.append(start);
+    }
     if (notice || parentNotice) panel.append(el("p", "notice", notice || parentNotice));
     for (const warning of item.warnings) panel.append(el("p", "notice", warning));
     const url = safeCanvasLink(item.url);
@@ -255,5 +260,5 @@ function createTaskDetailView(options) {
   return { render, reset };
 }
 export {
-  createTaskDetailView
+  createTaskDetailView, safeCanvasLink
 };

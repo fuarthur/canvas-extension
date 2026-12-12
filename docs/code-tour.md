@@ -9,6 +9,14 @@
 5. **用户怎么操作：** `src/view.js` 管理加载、账号、标签与共享状态；`src/tasks-view.js` 管理任务操作；`src/planner-view.js` 管理草稿、生成预览、失效检查和保存；`src/planner-week-view.js` 显示时间表。手动 Arrange 是拖放的键盘替代入口。
 6. **怎么独立演示与验证：** `demo/data.js` 提供固定模拟数据；`demo/storage.js` 只写演示命名空间；`demo/demo.js` 把真实模块接起来。`test/reliability.test.js` 是边界回归测试入口，`e2e/demo.spec.js` 验证浏览器流程，`e2e/extension.spec.js` 用模拟 Canvas 验证实际扩展包与后台。
 
+## 从今天到一份可用的计划
+
+1. `src/today.js` 计算今天能安排的一个时段。`src/today-view.js` 负责展示。`src/quick-find.js` 独立处理快速搜索，保留任务清单中的筛选条件。
+2. `src/planner-view.js` 管理草稿，`src/plan-service.js` 核对存档版本。`src/split-flow.js` 处理无需休息时的拆分分配。`src/block-progress.js` 让已学时段在重新排程后继续占用当天的时间。
+3. `src/focus.js` 保存计时状态。`src/focus-alerts.js` 处理可选的计时结束通知。计时、学习记录和提交作业是三个独立动作。
+4. `src/month-study.js` 让月历里的时段能跳回计划。`src/study-blocks.js` 和 `src/ical.js` 负责筛选并导出能使用的时段。
+5. `scripts/replay-scheduler.mjs` 复查排程结果。`scripts/benchmark.mjs` 分别测量计算和浏览器响应。运行方法见 [验证记录](verification-2026-12-11.md)。
+
 ## 应当能回答的面试问题
 
 **为什么不直接按截止时间排序？**
@@ -51,4 +59,4 @@ These describe verified project capabilities. They do not assert sole authorship
 - **Constraint-aware scheduling:** Bounded backtracking, conditional maximum-flow allocation, and local load balancing with explicit unassigned-minute reporting, time-zone/DST handling, and validation before plan acceptance.
 - **Reliability and demonstration:** Automated domain and browser coverage for duplicate imports, insufficient capacity, deadline changes, save recovery, and rescheduling; account-free demo using the production core with isolated fictional data.
 
-Optional measured detail, only with the benchmark context attached: “Validated synthetic 28-day schedules containing up to 200 tasks, checking deadlines, capacity, effort totals, and break intervals on every measured run.” Do not convert this into a speedup, adoption, learning-outcome, or production-scale claim. Exact counts and observed local timings are in [the verification record](verification-2026-11-05.md) and [benchmark data](benchmark-2026-11-05.json).
+Optional measured detail, only with the benchmark context attached: “Validated synthetic 28-day schedules containing up to 200 tasks, checking deadlines, capacity, effort totals, and break intervals on every measured run.” Do not convert this into a speedup, adoption, learning-outcome, or production-scale claim. Exact counts and observed local timings are in [the verification record](verification-2026-12-11.md) and [benchmark data](benchmark-2026-12-11.json).

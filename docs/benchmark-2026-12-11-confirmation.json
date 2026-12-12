@@ -1,0 +1,248 @@
+{
+  "measuredAt": "2026-12-11T23:59:18.299Z",
+  "node": "v24.23.0",
+  "platform": "darwin/arm64",
+  "cpu": "Apple M1 Pro",
+  "rounds": 7,
+  "schedulerSHA256": {
+    "baseline": "ad58fe94a1fcaa59778ce9aa7da90436ec3e1aac2f0758ace4de53ddd339987a",
+    "current": "8741995528b34f4dfb0020c84d11fa97abbd81679bb89b3d64f3e90bfc9fc1f2"
+  },
+  "method": "Fixed synthetic 28-day inputs with one warmup per version and size. Seven timed runs per side in alternating order with a 5 s solver budget. Each plan must pass independent checks and match the reference placements.",
+  "results": [
+    {
+      "tasks": 20,
+      "days": 28,
+      "totalWorkMinutes": 600,
+      "status": "complete",
+      "blocks": 20,
+      "failures": 0,
+      "solver": {
+        "baseline": {
+          "timesMs": [
+            6.62,
+            4.3,
+            4.44,
+            5.63,
+            4.6,
+            5.41,
+            4.17
+          ],
+          "medianMs": 4.6,
+          "rangeMs": [
+            4.17,
+            6.62
+          ]
+        },
+        "current": {
+          "timesMs": [
+            4.73,
+            4.17,
+            4.36,
+            4.24,
+            3.65,
+            3.76,
+            5.34
+          ],
+          "medianMs": 4.24,
+          "rangeMs": [
+            3.65,
+            5.34
+          ]
+        }
+      },
+      "clickToPreview": {
+        "baseline": {
+          "timesMs": [
+            64.8,
+            48.4,
+            49,
+            49.4,
+            49.2,
+            32.2,
+            48.4
+          ],
+          "medianMs": 49,
+          "rangeMs": [
+            32.2,
+            64.8
+          ]
+        },
+        "current": {
+          "timesMs": [
+            47.7,
+            47.6,
+            46.9,
+            47.7,
+            47.7,
+            31.3,
+            49.1
+          ],
+          "medianMs": 47.7,
+          "rangeMs": [
+            31.3,
+            49.1
+          ]
+        }
+      },
+      "savedBlocks": 20
+    },
+    {
+      "tasks": 60,
+      "days": 28,
+      "totalWorkMinutes": 1800,
+      "status": "complete",
+      "blocks": 60,
+      "failures": 0,
+      "solver": {
+        "baseline": {
+          "timesMs": [
+            24.21,
+            24.02,
+            23.9,
+            24.24,
+            25.03,
+            24,
+            23.18
+          ],
+          "medianMs": 24.02,
+          "rangeMs": [
+            23.18,
+            25.03
+          ]
+        },
+        "current": {
+          "timesMs": [
+            11.9,
+            11.38,
+            11.83,
+            10.95,
+            11.14,
+            10.57,
+            9.97
+          ],
+          "medianMs": 11.14,
+          "rangeMs": [
+            9.97,
+            11.9
+          ]
+        }
+      },
+      "clickToPreview": {
+        "baseline": {
+          "timesMs": [
+            131.8,
+            132.4,
+            114.3,
+            131.1,
+            114.4,
+            115,
+            131.4
+          ],
+          "medianMs": 131.1,
+          "rangeMs": [
+            114.3,
+            132.4
+          ]
+        },
+        "current": {
+          "timesMs": [
+            48.3,
+            47.9,
+            48.2,
+            48.2,
+            48,
+            48,
+            47.9
+          ],
+          "medianMs": 48,
+          "rangeMs": [
+            47.9,
+            48.3
+          ]
+        }
+      },
+      "savedBlocks": 60
+    },
+    {
+      "tasks": 200,
+      "days": 28,
+      "totalWorkMinutes": 6000,
+      "status": "complete",
+      "blocks": 200,
+      "failures": 0,
+      "solver": {
+        "baseline": {
+          "timesMs": [
+            163.51,
+            163.67,
+            163.61,
+            165.53,
+            164.35,
+            164.92,
+            164.76
+          ],
+          "medianMs": 164.35,
+          "rangeMs": [
+            163.51,
+            165.53
+          ]
+        },
+        "current": {
+          "timesMs": [
+            35.49,
+            35.92,
+            36.23,
+            47.82,
+            36.54,
+            34.9,
+            35.6
+          ],
+          "medianMs": 35.92,
+          "rangeMs": [
+            34.9,
+            47.82
+          ]
+        }
+      },
+      "clickToPreview": {
+        "baseline": {
+          "timesMs": [
+            4885.8,
+            3954.2,
+            3542.9,
+            3714.1,
+            3953.6,
+            4316.3,
+            3664.5
+          ],
+          "medianMs": 3953.6,
+          "rangeMs": [
+            3542.9,
+            4885.8
+          ]
+        },
+        "current": {
+          "timesMs": [
+            80.9,
+            80.8,
+            80.3,
+            82,
+            79.4,
+            65.4,
+            82.3
+          ],
+          "medianMs": 80.8,
+          "rangeMs": [
+            65.4,
+            82.3
+          ]
+        }
+      },
+      "savedBlocks": 200
+    }
+  ],
+  "browserMethod": "Headless Chromium, unpacked extension, intercepted requests, fictional data. The first day has no study time. From the Generate click through the next two animation frames after visible preview layout, including worker and UI work. Check every preview and read back the final saved plan. No live network.",
+  "browserStartDay": "2026-12-11",
+  "chromium": "156.0.8078.4"
+}

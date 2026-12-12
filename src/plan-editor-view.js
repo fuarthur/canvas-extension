@@ -1,11 +1,11 @@
 import {setText,setLabel,intlLocale} from './i18n.js';
 import {ui} from './ui.js';import {dateKey,zonedDateTime,validInstant} from './dates.js';import {suggestSegment} from './plan-validation.js';import {updatePlan} from './plans.js';
 export function renderPlanEditor({document,plan,itemKey,day,segmentId,startTime,editorValues,initialIssues,addedOnDrop,facts,resolvedTask,completionStatus,onComplete,onOpen,onApply,onClose}){
- const {el,input,field,button}=ui(document);const existing=plan.segments.find(s=>s.id===segmentId);const source=resolvedTask||facts.items?.find(item=>item.key===itemKey)||plan.tasks[itemKey];const task={...source,completed:Boolean(source.completed||facts.completed?.[itemKey])};const panel=el('section','arrange-editor');panel.setAttribute('role','dialog');setLabel(panel,task.type==='event'?'Event details':'Arrange task');panel.dataset.editorKey=JSON.stringify([itemKey,day,segmentId]);
+ const {el,input,field,button,contentButton}=ui(document);const existing=plan.segments.find(s=>s.id===segmentId);const source=resolvedTask||facts.items?.find(item=>item.key===itemKey)||plan.tasks[itemKey];const task={...source,completed:Boolean(source.completed||facts.completed?.[itemKey])};const panel=el('section','arrange-editor');panel.setAttribute('role','dialog');setLabel(panel,task.type==='event'?'Event details':'Arrange task');panel.dataset.editorKey=JSON.stringify([itemKey,day,segmentId]);
  const header=el('div','plan-editor-header');header.append(el('h3','',task.title,true));
  if(task.canvasCompleted)header.append(el('span','hint','Completed in Canvas'));
  else if(onComplete){
-  const complete=button(task.completed?'Reopen task in editor':'Complete task in editor',()=>onComplete(itemKey,!task.completed),'control plan-completion-button',completionStatus?.saving?'Saving…':task.completed?'Undo completion':'Mark as complete');
+  const complete=contentButton(task.completed?'Reopen task in editor':'Complete task in editor',()=>onComplete(itemKey,!task.completed),'control plan-completion-button',completionStatus?.saving?'Saving…':task.completed?'Undo completion':'Mark as complete');
   complete.disabled=Boolean(completionStatus?.saving);header.append(complete);
  }
  panel.append(header);

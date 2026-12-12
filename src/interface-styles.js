@@ -7,7 +7,7 @@ export const interfaceStyles = `
     --cp-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     --cp-radius-xs: 5px;
     --cp-radius-sm: 7px;
-    --cp-radius: 10px;
+    --cp-radius: 13px;
     --cp-radius-lg: 14px;
     --cp-ease: cubic-bezier(.22, 1, .36, 1);
     font-family: var(--cp-font);
@@ -75,7 +75,7 @@ export const interfaceStyles = `
 
   .shell {
     position: relative;
-    width: min(1400px, 100%);
+    width: min(1520px, 100%);
     height: 100%;
     margin: auto;
     display: flex;
@@ -87,103 +87,86 @@ export const interfaceStyles = `
     box-shadow: var(--cp-shadow-lg, 0 24px 64px rgba(15, 23, 42, .18));
   }
 
-  /* Slim unified top bar + hairline tabs */
+  :host([data-embedded]) .backdrop { padding: 0; background: var(--cp-bg); }
+  :host([data-embedded]) .shell { width: 100%; border: 0; border-radius: 0; box-shadow: none; }
   .header {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
     align-items: center;
     gap: 12px;
-    min-height: 50px;
-    padding: 8px 20px;
-    background: var(--cp-surface);
-  }
-
-  .identity {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .identity h1 {
-    margin: 0;
-    font-size: 15.5px;
-    font-weight: 600;
-    letter-spacing: -.02em;
-    line-height: 1.25;
-    color: var(--cp-text);
-    white-space: nowrap;
-  }
-
-  .controls {
-    margin-left: auto;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 4px;
-  }
-
-  .month-nav {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    margin-right: 6px;
-  }
-
-  .month-name {
-    min-width: 124px;
-    text-align: center;
-    font-size: 13.5px;
-    font-weight: 600;
-    letter-spacing: -.01em;
-    color: var(--cp-text);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .tabs {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 0 20px;
+    padding: 0 24px;
     background: var(--cp-surface);
     border-bottom: 1px solid var(--cp-border);
   }
-
+  .identity, .controls, .tabs, .month-nav {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .brand-mark {
+    display: grid;
+    place-items: center;
+    width: 33px;
+    height: 33px;
+    background: var(--cp-accent);
+    color: var(--cp-on-accent);
+    border-radius: 10px;
+    margin-right: 5px;
+  }
+  .brand-mark .ui-icon { width: 24px; height: 24px; }
+  .identity h1 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 680;
+    letter-spacing: -.035em;
+    white-space: nowrap;
+  }
+  .controls { justify-content: end; }
+  .controls .open-search {
+    color: var(--cp-muted);
+    padding: 0 8px;
+    gap: 8px;
+    margin-right: 5px;
+    background: var(--cp-bg);
+  }
+  kbd { font: inherit; font-size: 11px; }
+  .month-nav { margin-bottom: 18px; }
+  .content h2.month-name {
+    margin: 0 16px 0 0;
+    font-size: 26px;
+    letter-spacing: -.035em;
+    font-weight: 680;
+    font-variant-numeric: tabular-nums;
+  }
+  .tabs { gap: clamp(4px,1vw,18px); }
   .tab {
-    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 38px;
-    padding: 0 10px;
+    min-height: 64px;
+    gap: 7px;
+    padding: 0 6px;
     border: 0;
-    border-bottom: 2px solid transparent;
     border-radius: 0;
     background: transparent;
     color: var(--cp-muted);
-    font-size: 13px;
-    font-weight: 500;
-    transition: color .14s var(--cp-ease), background-color .14s var(--cp-ease), border-color .14s var(--cp-ease);
+    font-size: 14px;
+    font-weight: 540;
+    transition: color .16s var(--cp-ease), box-shadow .16s var(--cp-ease);
   }
-
-  .tab:hover {
-    color: var(--cp-text);
-    background: var(--cp-raised);
-  }
-
+  .tab:hover { color: var(--cp-text); }
   .tab[aria-selected="true"] {
-    color: var(--cp-text);
-    font-weight: 600;
-    border-bottom-color: var(--cp-accent);
-    background: transparent;
+    color: var(--cp-accent-text);
+    box-shadow: inset 0 -3px var(--cp-accent);
+    font-weight: 650;
   }
-
-  .tab:last-child { margin-left: auto; }
+  .tab:focus-visible { outline-offset: -4px; }
 
   .content {
     flex: 1;
     overflow: auto;
-    padding: 18px 22px 28px;
+    padding: 24px clamp(18px, 2.6vw, 46px) 32px;
+    min-height: 0;
     scroll-padding: 20px;
   }
 
@@ -597,6 +580,32 @@ export const interfaceStyles = `
     overflow-wrap: anywhere;
   }
 
+  @media (max-width: 1130px) {
+    .header { padding: 0 18px; }
+    .tabs { gap: 8px; }
+    .tab { font-size: 13px; gap: 5px; }
+    .open-search kbd { display: none; }
+  }
+  @media (max-width: 970px) {
+    .header { grid-template-columns: 1fr auto; gap: 0; padding: 9px 16px 0; }
+    .tabs { grid-column: 1 / -1; grid-row: 2; justify-content: space-between; }
+    .tab { min-height: 44px; }
+  }
+  @media (max-width: 640px) {
+    .header { padding: 6px 12px 0; }
+    .tabs { gap: 2px; }
+    .tab { flex-direction: column; flex: 1 1 auto; gap: 2px; min-height: 52px; padding: 3px 1px 6px; font-size: clamp(10.5px, 2.9vw, 12px); }
+    .tab .ui-icon { width: 18px; height: 18px; }
+    .brand-mark { width: 28px; height: 28px; border-radius: 8px; margin-right: 3px; }
+    .brand-mark .ui-icon { width: 21px; height: 21px; }
+    .identity h1 { font-size: 15px; }
+    .controls { gap: 1px; }
+    .controls .open-search { margin-right: 0; width: 34px; padding: 0; border-color: transparent; background: none; }
+    .controls .open-search span { display: none; }
+    .controls .ui-icon { width: 18px; height: 18px; }
+    .month-nav { gap: 3px; margin-bottom: 12px; }
+    .content h2.month-name { margin-right: auto; font-size: clamp(17px, 5.4vw, 22px); }
+  }
   @media (pointer: coarse) {
     .control, .text-button, .close, .quick-complete { min-height: 40px; }
     .quick-complete, .icon-button, .close { min-width: 40px; }

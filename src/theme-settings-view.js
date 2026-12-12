@@ -15,12 +15,13 @@ export function createThemeSettings({ document, value, scope, onSave, onSaveScop
   const controls = [];
   const preset = select('Interface theme', themeOptions, current.preset, value => save({ ...current, preset: value }));
   controls.push(preset);
-  panel.append(field('Theme', preset));
+  const theme = field('Theme', preset);
+  panel.append(theme);
   const scopeControl=select('Theme applies to',[['planner','Planning tab only'],['canvas','Entire Canvas']],currentScope,saveScope);
   controls.push(scopeControl);
   const advanced=disclosure('Theme applies to','theme-scope-options',currentScope==='canvas'?'Entire Canvas':'Planning tab only');
   advanced.append(field('Theme applies to',scopeControl),help('Global themes adjust the Canvas interface; course colors, event color accents, and content colors stay unchanged.'));
-  const preview = el('div', 'theme-preview');
+  const preview = el('span', 'theme-preview');
   preview.setAttribute('aria-hidden', 'true');
   preview.append(el('span', 'theme-preview-surface'), el('span', 'theme-preview-accent'), el('span', 'theme-preview-text'));
   panel.append(advanced);
@@ -53,7 +54,8 @@ export function createThemeSettings({ document, value, scope, onSave, onSaveScop
   const reset = button('Reset custom colors', () => save({ ...current, custom: defaultCustomColors(current.custom.base) }));
   controls.push(reset);
   custom.append(grid, reset, warning);
-  custom.prepend(preview);panel.append(custom, notice);
+  theme.insertBefore(preview,preset);
+  panel.append(custom, notice);
 
   function sync() {
     preset.value = current.preset;

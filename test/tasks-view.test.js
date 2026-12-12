@@ -42,7 +42,7 @@ test('bulk effort and planned finish save separately and a failed write retains 
 });
 test('preferences persist and Chinese UI preserves user titles',async()=>{
  const s=await setup();await s.change('Tasks sort','estimateDesc');assert.equal((await s.store.loadPlanningState()).taskPreferences.sort,'estimateDesc');
- setLanguage(s.dom.window.document,'zh-CN');localizeTree(s.root);s.controller.render();assert.match(s.root.textContent,/全部任务/);assert.match(s.root.textContent,/Essay/);assert.equal(s.root.querySelector('[data-control-id="Overdue H/W"]').getAttribute('aria-label'),'逾期作业');s.controller.destroy();s.dom.window.close();
+ setLanguage(s.dom.window.document,'zh-CN');localizeTree(s.root);s.controller.render();assert.match(s.root.textContent,/全部任务/);assert.match(s.root.textContent,/Essay/);assert.match(s.root.querySelector('[data-control-id="Overdue H/W"]').textContent,/^已逾期\d+$/);s.controller.destroy();s.dom.window.close();
 });
 test('an unavailable saved course recovers to all courses without resetting other preferences',async()=>{
  const s=await setup({taskPreferences:{course:'course_999',query:'Essay',type:'assignment',sort:'titleDesc',group:'course'}});

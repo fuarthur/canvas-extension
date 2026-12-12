@@ -1,7 +1,7 @@
 export const themeOptions = [['light', 'Default light'], ['dark', 'Dark mode'], ['forest', 'Forest'], ['warm', 'Warm'], ['system', 'Follow system'], ['custom', 'Custom colors']];
 
 const bases = {
-  light: { base: 'light', accent: '#234a7d', background: '#f7f8fa', surface: '#ffffff', text: '#161b22' },
+  light: { base: 'light', accent: '#255bc2', background: '#f5f8fc', surface: '#ffffff', text: '#162847' },
   dark: { base: 'dark', accent: '#91b8f4', background: '#111827', surface: '#1c2636', text: '#e8edf5' },
   forest: { base: 'light', accent: '#1f5c45', background: '#f2f6f3', surface: '#fbfdfb', text: '#182b22' },
   warm: { base: 'light', accent: '#8c4b23', background: '#f8f4ee', surface: '#fffcf8', text: '#2c2019' }

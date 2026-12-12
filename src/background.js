@@ -1,41 +1,58 @@
-chrome.action.onClicked.addListener(tab => {
-  if (tab.id) chrome.tabs.sendMessage(tab.id, { type: 'PLANNER_TOGGLE' }).catch(() => {});
-});
-
+import {launchPlanner} from './launcher.js';
 import {createPlanService} from './plan-service.js';
-const plans=createPlanService({storageArea:chrome.storage.local});
-chrome.runtime.onMessage.addListener((message,sender,respond)=>{
- if(!['PLAN_SAVE','PLAN_DELETE'].includes(message?.type))return;
- plans.handle(message,sender).then(respond);return true;
-});
-
 import {generateSchedule} from './scheduler.js';
 import {createSchedulerService} from './scheduler-service.js';
-const scheduler=createSchedulerService({generateSchedule});
-chrome.runtime.onConnect.addListener(port=>{
- if(port.name==='canvas-planner-scheduler')scheduler.handlePort(port,port.sender);
+import {createReminderService, REMINDER_MESSAGES} from './reminder-service.js';
+import {createFocusAlerts, FOCUS_ALARM, FOCUS_NOTICE} from './focus-alerts.js';
+import {createReminderChrome} from './reminder-chrome.js';
+import {fetchCanvasProfile, loadCanvasReminderSnapshot} from './canvas-api.js';
+import {createPlannerStore} from './storage.js';
+
+const storageArea = chrome.storage.local;
+const plans = createPlanService({storageArea});
+const scheduler = createSchedulerService({generateSchedule});
+const reminders = createReminderService({
+  storageArea,
+  storeFactory: (userId) => createPlannerStore(storageArea, 'canvas.illinois.edu', userId),
+  fetchProfile: () => fetchCanvasProfile(),
+  loadSnapshot: loadCanvasReminderSnapshot,
+  ...createReminderChrome({chromeApi: chrome, iconUrl: chrome.runtime.getURL('icons/deadline-128.png')})
+});
+const alerts = createFocusAlerts({
+  storageArea,
+  ...createReminderChrome({chromeApi: chrome, iconUrl: chrome.runtime.getURL('icons/planner-128.png')})
 });
 
-import {createReminderService,REMINDER_MESSAGES} from './reminder-service.js';
-import {createReminderChrome} from './reminder-chrome.js';
-import {fetchCanvasProfile,loadCanvasReminderSnapshot} from './canvas-api.js';
-import {createPlannerStore} from './storage.js';
-const reminders=createReminderService({
- storageArea:chrome.storage.local,
- storeFactory:userId=>createPlannerStore(chrome.storage.local,'canvas.illinois.edu',userId),
- fetchProfile:()=>fetchCanvasProfile(),loadSnapshot:loadCanvasReminderSnapshot,
- ...createReminderChrome({chromeApi:chrome,iconUrl:chrome.runtime.getURL('icons/deadline-128.png')})
+chrome.action.onClicked.addListener((tab) => launchPlanner(chrome.tabs, tab));
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === 'canvas-planner-scheduler') scheduler.handlePort(port, port.sender);
 });
-chrome.alarms.onAlarm.addListener(alarm=>{void reminders.handleAlarm(alarm);});
-chrome.runtime.onStartup.addListener(()=>{void reminders.start();});
-chrome.runtime.onInstalled.addListener(()=>{void reminders.start();});
-chrome.notifications.onClicked.addListener(id=>{void reminders.handleNotificationClick(id);});
-chrome.runtime.onMessage.addListener((message,sender,respond)=>{
- if(!REMINDER_MESSAGES.includes(message?.type))return;
- reminders.handleMessage(message,sender).then(respond);return true;
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (['PLAN_SAVE', 'PLAN_DELETE'].includes(message?.type)) {
+    plans.handle(message, sender).then(respond);
+  } else if (REMINDER_MESSAGES.includes(message?.type)) {
+    reminders.handleMessage(message, sender).then(respond);
+  } else return;
+  return true;
 });
-chrome.storage.onChanged.addListener((changes,area)=>{
- if(area!=='local')return;
- void reminders.handleStorageChanges(changes,area);
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === FOCUS_ALARM) void alerts.handleAlarm(alarm);
+  else void reminders.handleAlarm(alarm);
 });
+chrome.notifications.onClicked.addListener((id) => {
+  if (id === FOCUS_NOTICE) void launchPlanner(chrome.tabs);
+  else void reminders.handleNotificationClick(id);
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  void alerts.handleStorageChanges(changes);
+  void reminders.handleStorageChanges(changes, area);
+});
+function restoreAlarms() {
+  void reminders.start();
+  void alerts.start();
+}
+chrome.runtime.onStartup.addListener(restoreAlarms);
+chrome.runtime.onInstalled.addListener(restoreAlarms);
 void reminders.start();
