@@ -359,8 +359,7 @@ test('a first plan can be previewed directly with study capacity based on actual
   await expect(frame.locator('.planner-notice')).toContainText('Plan saved');
 });
 
-test('a study record survives a reload and generation, with a separate undo for recorded time',async({page})=>{
-  await page.setViewportSize({width:390,height:810});
+async function recordReading(page) {
   const frame=await open(page);
   await control(frame,'Add to plan').click();
   await control(frame,'Save plan').click();
@@ -376,6 +375,12 @@ test('a study record survives a reload and generation, with a separate undo for 
   await panel.getByRole('button',{name:/I studied this block/}).click();
   await expect(panel).toContainText('45 min recorded');
   await expect(frame.locator('.week-block.recorded-block')).toContainText('Reading reflection');
+  return {frame, panel};
+}
+
+test('a study record survives a reload and generation, with a separate undo for recorded time',async({page})=>{
+  await page.setViewportSize({width:390,height:810});
+  const {frame, panel} = await recordReading(page);
   await expect(control(frame,'Export study blocks')).toHaveCount(0);
   await control(frame,'Generate balanced plan').click();
   const preview=frame.locator('.generated-preview');
@@ -395,4 +400,29 @@ test('a study record survives a reload and generation, with a separate undo for 
   await frame.locator('#planner-tab-tasks').click();
   await control(frame,'Discard draft changes').click();
   await expect(control(frame,'Open Reading reflection')).toBeVisible();
+});
+
+test('the editor counts recorded time after completion and offers another day in both languages', async ({page}) => {
+  const {frame} = await recordReading(page);
+  await control(frame, 'Save plan').click();
+  await expect(frame.locator('.planner-notice')).toContainText('Plan saved');
+  await frame.locator('#planner-tab-tasks').click();
+  await control(frame, 'Complete Reading reflection').click();
+  await expect(control(frame, 'Complete Reading reflection')).toHaveCount(0);
+  await frame.locator('#planner-tab-planner').click();
+  await control(frame, 'Arrange Design critique').click();
+  await expect(control(frame, 'Work minutes')).toHaveValue('90');
+  const editor = frame.locator('.arrange-editor');
+  await control(frame, 'Add work block').click();
+  await expect(editor).toContainText('75 min of study time left');
+  await expect(frame.locator('.week-block').filter({hasText: 'Design critique'})).toHaveCount(0);
+
+  await page.getByRole('button', {name: '中文'}).click();
+  await expect(frame.locator('.shell')).toHaveAttribute('lang', 'zh-CN');
+  await control(frame, 'Add work block').click();
+  await expect(editor).toContainText('当天还可安排 75 分钟');
+  await control(frame, 'Work date').fill('2026-11-06');
+  await control(frame, 'Add work block').click();
+  await expect(editor).toHaveCount(0);
+  await expect(frame.locator('[data-plan-day="2026-11-06"]')).toContainText('Design critique');
 });

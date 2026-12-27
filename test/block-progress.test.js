@@ -8,7 +8,7 @@ import {createPlannerController} from '../src/planner-view.js';
 import {renderToday} from '../src/today-view.js';
 import {generateSchedule} from '../src/scheduler.js';
 import {remainingBlocks} from '../src/study-blocks.js';
-import {validatePlan} from '../src/plan-validation.js';
+import {suggestSegment, validatePlan} from '../src/plan-validation.js';
 import {isPlanRecord} from '../src/storage.js';
 import {setLanguage} from '../src/i18n.js';
 
@@ -27,12 +27,12 @@ const block = (id, start, end, order) => ({
   locked: false,
   order
 });
-function fixture() {
+function fixture(sourceItems = items) {
   const state = planningState({estimates: {[key]: 90}, allowSplitting: {[key]: true}});
   state.settings.schedule.exceptions['2026-10-01'] = {start: '09:00', end: '17:00', maxMinutes: 90};
-  const plan = createPlan({id: 'p', name: 'October', items, state, timeZone, now: local('07:00'), ...loadedRange});
+  const plan = createPlan({id: 'p', name: 'October', items: sourceItems, state, timeZone, now: local('07:00'), ...loadedRange});
   plan.segments = [block('part1', '09:00', '09:30', 0), block('part2', '11:00', '12:00', 1)];
-  return {plan, items, state, timeZone, loadedRange, now: at};
+  return {plan, items: sourceItems, state, timeZone, loadedRange, now: at};
 }
 
 test('recording an elapsed work block resolves the missed time and leaves homework open', () => {
@@ -95,6 +95,37 @@ test('logged work reduces today’s capacity even after marking the task done an
   assert.equal(agenda.blocks.length, 0);
   assert.equal(agenda.deadlines.length, 0);
   assert.equal(remainingBlocks(plan.segments, {...facts, completed: state.completed}).length, 0);
+});
+
+test('manual scheduling counts recorded minutes but releases unstudied blocks of a completed task', () => {
+  const lab = task({key: 'assignment:2', title: 'Lab'});
+  const facts = fixture([...items, lab]);
+  const plan = updatePlan(facts.plan, record);
+  const choice = {day: '2026-10-01', minutes: 60, startTime: '11:00'};
+  const limit = plan.schedule.exceptions[choice.day];
+  const completed = {[key]: true};
+
+  limit.maxMinutes = 89;
+  assert.equal(suggestSegment(plan, lab.key, choice, {...facts, completed}).segment, null);
+  limit.maxMinutes = 90;
+  const {segment} = suggestSegment(plan, lab.key, choice, {...facts, completed});
+  assert.equal(segment.startAt, '2026-10-01T16:00:00.000Z');
+  const updated = updatePlan(plan, {type: 'addSegment', segment});
+  assert.equal(validatePlan(updated, {...facts, completed}).complete, true);
+});
+
+test('a locked block needs the configured break after studying even when the assignment is done', async () => {
+  const lab = task({key: 'assignment:2', title: 'Lab'});
+  const facts = fixture([...items, lab]);
+  const plan = updatePlan(facts.plan, record);
+  plan.segments[1] = {...block('lab', '09:40', '10:40', 1), itemKey: lab.key, locked: true};
+  const input = {...facts, plan, completed: {[key]: true}};
+
+  const conflict = await generateSchedule(input);
+  assert.equal(conflict.status, 'partial');
+  assert.ok(conflict.issues.some((issue) => issue.code === 'BUFFER' && issue.segmentId === 'lab'));
+  plan.schedule.bufferMinutes = 10;
+  assert.equal((await generateSchedule(input)).status, 'complete');
 });
 
 test('invalid or future records cannot hide unfinished work, or let an edit move logged minutes', () => {
