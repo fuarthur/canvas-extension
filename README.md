@@ -75,12 +75,15 @@ The extension uses no external backend or hosted AI service. The demo keeps fict
 
 ```sh
 npm test
+node scripts/replay-recorded-time.mjs
 npx playwright install chromium
 npm run test:e2e
 npm run benchmark
 npm run screenshots
 npm run package
 ```
+
+The [recorded-time check](scripts/replay-recorded-time.mjs) tries 2,160 synthetic placements across three time zones. It counts completed study time, releases unused reservations and checks that every suggestion fits the remaining daily limit. The [previous version](https://github.com/fuarthur/canvas-extension/commit/9f40e2d09621a47a92413c5529ded5ece9cb33d0) offered 228 invalid placements. The updated editor accepts all 822 valid placements and rejects the rest.
 
 `npm run package` uses `zip` and `unzip` to build and verify `artifacts/Canvas-Planning-Calendar.zip`. The test suite can load a specific extracted build with `CANVAS_EXTENSION_DIR=/path/to/extracted npx playwright test e2e/extension.spec.js`. CI exercises the extracted package and offline file. For the optional Chinese video walkthrough, run `npm run walkthrough` with FFmpeg and ffprobe available.
 

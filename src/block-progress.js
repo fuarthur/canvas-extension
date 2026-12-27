@@ -14,6 +14,7 @@ export function loggedOverlap(blocks) {
   );
 }
 export const keepInPlace = (block) => Boolean(block.locked || block.loggedAt);
+export const occupiesTime = (block, tasks) => Boolean(block.loggedAt) || !tasks[block.itemKey]?.completed;
 
 export function elapsedBlocks(plan, tasks, now) {
   const current = Date.parse(now);

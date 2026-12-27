@@ -1,4 +1,4 @@
-import {hasValidLog, loggedOverlap} from './block-progress.js';
+import {hasValidLog, loggedOverlap, occupiesTime} from './block-progress.js';
 import {dateKey, zonedDateTime, startOfLocalDay, validDay, validInstant} from './dates.js';
 import {buildAvailability} from './availability.js';
 import {resolvePlanTasks} from './plans.js';
@@ -217,7 +217,7 @@ export function suggestSegment(plan, itemKey, {day, minutes, startTime}, facts) 
   const resolved = resolvePlanTasks(plan, facts);
   const item = facts.items?.find((i) => i.key === itemKey) || saved;
   const bounds = taskBounds(item, plan, facts.now);
-  const occupied = plan.segments.filter((s) => !resolved.tasks[s.itemKey]?.completed);
+  const occupied = plan.segments.filter((s) => occupiesTime(s, resolved.tasks));
   const available = buildAvailability({
     range: plan.range,
     schedule: plan.schedule,
@@ -251,10 +251,9 @@ export function suggestSegment(plan, itemKey, {day, minutes, startTime}, facts) 
           issues: []
         };
     }
-  return {
-    segment: null,
-    issues: [
-      {code: 'NO_SLOT', itemKey, message: 'No available work interval fits before the deadline on this date.'}
-    ]
-  };
+  const message =
+    available && available.budgetMinutes < minutes
+      ? `You have ${available.budgetMinutes} min of study time left on this date. Try another day.`
+      : 'No available work interval fits before the deadline on this date.';
+  return {segment: null, issues: [{code: 'NO_SLOT', itemKey, message}]};
 }
