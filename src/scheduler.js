@@ -4,7 +4,7 @@ import {taskBounds, fixedFacts, validatePlan} from './plan-validation.js';
 import {resolvePlanTasks, planSeries, intervalDays} from './plans.js';
 import {canSplitTask, scheduleBufferMinutes} from './planning-settings.js';
 import {allocateSplitMinutes} from './split-flow.js';
-import {blockMinutes as duration, keepInPlace} from './block-progress.js';
+import {blockMinutes as duration, keepInPlace, occupiesTime} from './block-progress.js';
 const cloneDays = (days) => days.map((d) => ({...d, intervals: d.intervals.map((i) => ({...i}))}));
 function yieldToEventLoop() {
   if (globalThis.scheduler?.yield) return globalThis.scheduler.yield();
@@ -69,7 +69,7 @@ export async function generateSchedule(
   const checkSchedule = (segments) => {
     const validation = validatePlan({...plan, segments}, facts);
     const work = segments
-      .filter((s) => !resolved.tasks[s.itemKey]?.completed)
+      .filter((s) => occupiesTime(s, resolved.tasks))
       .sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt));
     for (let i = 1; i < work.length; i++)
       if (!work[i].loggedAt && Date.parse(work[i].startAt) - Date.parse(work[i - 1].endAt) < bufferMinutes * 60000)
@@ -175,7 +175,7 @@ export async function generateSchedule(
   if (!(await checkpoint(true))) return finish();
   // Overdue tasks stay visible; they do not stop scheduling other feasible tasks.
   if (checked.issues.some((i) => i.code !== 'OVERDUE')) return finish();
-  const locked = retained.filter((s) => s.loggedAt || !resolved.tasks[s.itemKey]?.completed);
+  const locked = retained.filter((s) => occupiesTime(s, resolved.tasks));
   const base = buildAvailability({
     range: plan.range,
     schedule: plan.schedule,

@@ -1,5 +1,5 @@
 import {buildAvailability} from './availability.js';
-import {blockMinutes} from './block-progress.js';
+import {blockMinutes, occupiesTime} from './block-progress.js';
 import {dateKey, startOfLocalDay, validInstant} from './dates.js';
 import {intlLocale, translate} from './i18n.js';
 import {resolvePlanTasks} from './plans.js';
@@ -51,7 +51,7 @@ export function indexStudyDays({dates, state, items, preferredPlanId, timeZone, 
     const review = Boolean(unverified || resolved.changes.length || resolved.unknownKeys.length);
     for (const block of plan.segments) {
       const item = live.get(block.itemKey);
-      if (!item || (resolved.tasks[block.itemKey]?.completed && !block.loggedAt)) continue;
+      if (!item || !occupiesTime(block, resolved.tasks)) continue;
       const day = dateKey(block.startAt, timeZone);
       if (selected.get(day) !== plan) continue;
       if (!days.has(day)) days.set(day, {id: plan.id, name: plan.name, day, review, minutes: 0, blocks: []});

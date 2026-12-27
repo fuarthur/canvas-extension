@@ -1,4 +1,5 @@
 import {buildAvailability} from './availability.js';
+import {occupiesTime} from './block-progress.js';
 import {addDays, dateKey, validDay, validInstant} from './dates.js';
 import {resolveEstimate} from './estimates.js';
 import {taskBounds, validatePlan} from './plan-validation.js';
@@ -53,7 +54,7 @@ export function dailyAgenda({items, state, now, timeZone, loadedRange, plan, sel
     const facts = {items, state, completed: state.completed, loadedRange};
     const resolved = resolvePlanTasks(active, facts);
     if (active.timeZone !== timeZone || resolved.changes.length || resolved.unknownKeys.length) return withhold('review');
-    occupied = active.segments.filter(segment => segment.loggedAt || !resolved.tasks[segment.itemKey].completed);
+    occupied = active.segments.filter(segment => occupiesTime(segment, resolved.tasks));
     const running = occupied.find(s => !s.loggedAt && Date.parse(s.startAt) <= now && Date.parse(s.endAt) > now);
     const validationStart = running?.startAt ?? now.toISOString();
     const check = validatePlan(active, {...facts, now: validationStart});

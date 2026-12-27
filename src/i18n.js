@@ -382,6 +382,7 @@ const templates = {
   'Peak {before} → {after}. Accept, then save to keep this schedule.':'峰值 {before} → {after}。采用结果只修改草稿，保存后才进入存档。',
   ' ({minutes} min missing)':'（缺少 {minutes} 分钟）',
   'Suggested {time} · {minutes} min':'建议 {time} · {minutes} 分钟',
+  'You have {minutes} min of study time left on this date. Try another day.':'当天还可安排 {minutes} 分钟的学习时间，请试试其他日期。',
   '{duration} total · {peak} peak':'总计 {duration} · 峰值 {peak}',
   '{duration} unassigned · {count} deadline conflicts · {unknown} unavailable tasks':'尚未安排 {duration} · {count} 项截止冲突 · {unknown} 项任务未加载',
   'Working time does not exist on {day}.':'{day} 的工作时间不存在。',
